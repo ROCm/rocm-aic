@@ -32,7 +32,7 @@
 ROCm(tm) AMD Infinity Context (AIC) is a disaggregated KV-cache inference stack
 for large language models on AMD Instinct GPUs. It combines an LLM serving
 framework with a KV Cache block manager to offload KV tensors across a tiered
-memory hierarchy. GPU VRAM, CPU DRAM, local NVMe and NFS-over-RDMA.
+memory hierarchy. GPU VRAM, CPU DRAM, local NVMe and remote storage.
 
 It focuses on enabling a low-latency, shared level of KV Cache that can be
 accessed by O(1000) GPUs.
@@ -40,7 +40,8 @@ accessed by O(1000) GPUs.
 ROCm AIC enables long-context serving at scale without recomputation. This
 repository provides a Docker image build and test harness, benchmarking
 harness, and Slurm/Spur automation used to validate and demonstrate the
-platform.
+platform. It also generates Python wheels which can be used to run the ROCm(tm)
+AIC version of this stack on your systems.
 
 ## Stack Overview
 
@@ -50,11 +51,10 @@ platform.
 | PyTorch | `ROCm/pytorch` (source build) | `2.13 (ec5f3b1)` |
 | vLLM | `github.com/vllm-project/vllm` (source build) | `v0.29.0` + 3 AMD patches |
 | AITER | `ROCm/aiter` (source build) | `v0.1.22.post1` (vLLM ROCm-validated) |
-| FlashAttention | `Dao-AILab/flash-attention` (source build) | `0e60e394` (vLLM ROCm-validated) |
+| FlashAttention | `Dao-AILab/flash-attention` (source build) | `v2.8.3.post1` (vLLM ROCm-validated; CDNA only) |
 | LMCache | `LMCache/LMCache` (upstream) | `v0.5.6` + 16 AMD patches |
 | NIXL | `ai-dynamo/nixl` (upstream) | `v1.4.1` + `nixl-rocm-ais-mt.patch` |
 | hsa-snoop | `sbates130272/hsa-snoop` (source build) | `v1.2.0` |
-| hipFile | ROCm 7.14 base image | GA in ROCm 7.14 — no separate source build |
 
 ## Pip Nightly Wheels
 

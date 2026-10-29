@@ -60,8 +60,13 @@ make up HF_TOKEN=hf_... NVME_DATA=/mnt/lmcache-nvme NFS_DATA=/mnt/lmcache-nfs \
 | Variable | Default | Description |
 | --- | --- | --- |
 | `AIC_GRAFANA_PORT` | `3000` | Host port Grafana listens on |
-| `AIC_GRAFANA_IMAGE` | `grafana/grafana:13.1.3` | Grafana image |
-| `AIC_PROM_IMAGE` | `prom/prometheus:v3.13.2` | Prometheus image |
+| `AIC_GRAFANA_IMAGE` | `grafana/grafana:13.2.2` | Grafana image |
+| `AIC_PROM_IMAGE` | `prom/prometheus:v3.14.0` | Prometheus image |
+
+The `monitoring` profile also starts **Loki** (`grafana/loki:3.5.0`) and
+**Grafana Alloy** (`grafana/alloy:v1.8.3`); Alloy tails the stack's container
+logs via the Docker socket and ships them to Loki, so container logs are
+queryable from the same Grafana as the metrics.
 
 The **AIC Overview** dashboard covers eleven rows:
 
@@ -489,9 +494,11 @@ make monitoring-down     # stop (TSDB retained)
 
 ## hsa-snoop (`:9488`)
 
-[sbates130272/hsa-snoop](https://github.com/sbates130272/hsa-snoop) is compiled
-into the `rocm-aic` image (`-DHSA_SNOOP_PROMETHEUS=ON`). It exports HSA AQL
-dispatch metrics and AIS P2P storage counters.
+[sbates130272/hsa-snoop](https://github.com/sbates130272/hsa-snoop) is built
+with `-DHSA_SNOOP_PROMETHEUS=ON` into its own sidecar image,
+`aic-hsa-snoop:<tag>` (`HSA_SNOOP_IMAGE`), produced by `make build` alongside
+the rest of the stack. It exports HSA AQL dispatch metrics and AIS P2P storage
+counters.
 
 **PID namespace modes:**
 
@@ -513,15 +520,12 @@ hsa-snoop holds tracefs exclusively on the host, so it is always scraped via
 Normally host services (Ansible roles). Container images are built from the
 same upstream release binaries when host exporters are absent:
 
-```bash
-# Build both fabric-exporter images
-make monitoring-build-exporters
+`make build` already produces `aic-nvme-exporter:local` and
+`aic-rdma-exporter:local` as part of the default bake group, so a fresh build
+can run the monitored stack without a separate step. To rebuild only the
+exporters on a Slurm node, use `make dist-build-exporters`.
 
-# Run via exporters-fabric compose profile
-AIC_METRICS_DIR=/mnt/lmcache-nfs/metrics \
-  docker compose -f docker/docker-compose.yml \
-    --profile exporters --profile exporters-fabric up -d
-```
+Start them with `AIC_EXPORTERS=1` (full fleet) or `safe`, as above.
 
 > **Note:** these images pull `debian:12-slim` from Docker Hub at build time;
 > the build node needs registry egress. Skip with `AIC_BUILD_EXPORTERS=0`.

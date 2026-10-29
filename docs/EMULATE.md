@@ -7,7 +7,7 @@ tokenizer, OpenAI API and metrics are all the stack's own unmodified code — on
 the forward pass is faked, so the whole thing runs on a **CPU-only node**.
 
 It is built on [llm-emu](https://github.com/AKafakA/llm-emu) (pinned in
-`docker/Dockerfile` as `LLM_EMU_REF`), wired into vLLM by
+`docker/vllm/Dockerfile` as `LLM_EMU_REF`), wired into vLLM by
 `patches/vllm/04-llm-emu-emulator-hooks.patch`.
 
 The stack above the forward pass can include the **full LMCache MP recipe** —
@@ -37,7 +37,7 @@ connector registers synthesized in host memory. See [§6](#6-emulating-the-full-
   not model. Everything else about async scheduling works; see the note below.
 
 > [!NOTE]
-> Async scheduling **is on by default** in v0.26.0
+> Async scheduling **is on by default** in the pinned vLLM
 > (`SchedulerConfig.async_scheduling` defaults to `None` → auto → `True`), so the
 > emulator runs the `step_with_batch_queue()` path unless you pass
 > `--no-async-scheduling`. There, `model_executed` decides whether
@@ -67,7 +67,8 @@ download (config + tokenizer) and no parameter memory.
 
 Everything is env-gated: with `VLLM_EMULATOR_ENABLE_ORACLE` unset the plugin's
 entry point returns `None` and the patched vLLM paths are guarded, so a GPU
-serve is unaffected. The plugin is present in both images.
+serve is unaffected. The plugin is present in both the production `aic-vllm`
+image and the emulation-only one.
 
 ---
 
@@ -80,10 +81,11 @@ Two images can serve in emulation mode:
 make dist-build-emulate        # -> rocm-aic:7.14-emulate
 
 # The normal production image also works (it ships the plugin)
-make dist-build                # -> rocm-aic:7.14-latest
+make dist-build                # -> aic-vllm / aic-lmcache (also tagged :latest)
 ```
 
-`make dist-build-emulate` builds the Dockerfile's `emulate` stage with
+`make dist-build-emulate` builds the `emulate` stage of
+`docker/vllm/Dockerfile` with
 `--build-arg VLLM_TARGET_DEVICE=empty`:
 
 - the `emulate` stage stops after vLLM + the plugin — no LMCache HIP extension,
@@ -110,7 +112,7 @@ On a Slurm CPU node, with assertions:
 
 ```bash
 make emulate-test                        # emulation image
-AIC_EMULATE_IMAGE=rocm-aic:7.14-latest \
+AIC_EMULATE_IMAGE=aic-vllm:latest \
   AIC_EMULATE_ARCH=gfx942 make emulate-test   # production image
 ```
 
@@ -127,7 +129,7 @@ failure mode is a silent fall-through to real execution:
 By hand, on any host with docker:
 
 ```bash
-IMAGE_NAME=rocm-aic:7.14-emulate \
+VLLM_IMAGE_REF=rocm-aic:7.14-emulate \
   docker compose -f docker/docker-compose.yml --profile emulate up vllm-emulator
 ```
 
@@ -339,7 +341,8 @@ Where the remaining error comes from, in rough order:
 ### 4.3 Ship it
 
 Copy the pack and its `.capture.txt` into [`profiles/`](../profiles/) named
-`<GPU>-<Model>.json`, then rebuild. Both images `COPY profiles/*.json` into
+`<GPU>-<Model>.json`, then rebuild. Both the `vllm` and `emulate` stages of `docker/vllm/Dockerfile` `COPY
+profiles/*.json` into
 `/opt/llm-emu/profiles/`, and the build fails if
 `AIC_EMULATOR_DEFAULT_PACK` is missing.
 
@@ -355,10 +358,10 @@ docker run --device /dev/kfd --device /dev/dri --network host \
   -e VLLM_EMULATOR_TRACE_STEP_CYCLE=1 \
   -e VLLM_EMULATOR_STEP_TRACE_OUTPUT=/trace/step-trace.jsonl \
   -v /some/host/dir:/trace \
-  rocm-aic:7.14-latest --model <model> [normal serve flags]
+  aic-vllm:latest --model <model> [normal serve flags]
 
 # ... drive real traffic through it, then:
-docker run --rm -v /some/host/dir:/trace --entrypoint python3 rocm-aic:7.14-latest \
+docker run --rm -v /some/host/dir:/trace --entrypoint python3 aic-vllm:latest \
   -m vllm_emulator.profile.build_serving_profile_filtered \
   /trace/step-trace.jsonl /trace/pack.json
 ```
@@ -384,7 +387,7 @@ make emulate-mp-test
 By hand:
 
 ```bash
-IMAGE_NAME=rocm-aic:7.14-latest DEVICE_TYPE=cpu \
+VLLM_IMAGE_REF=aic-vllm:latest LMCACHE_IMAGE_REF=aic-lmcache:latest DEVICE_TYPE=cpu \
   VLLM_EMULATOR_MEMORY=$((8 * 1024**3)) \
   EMU_KV_TRANSFER_ARG="--kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"tcp://localhost\",\"lmcache.mp.port\":6555,\"lmcache.mp.mp_transfer_mode\":\"lmcache_driven\"}}'" \
   docker compose -f docker/docker-compose.yml --profile emulate-mp \
@@ -394,7 +397,7 @@ IMAGE_NAME=rocm-aic:7.14-latest DEVICE_TYPE=cpu \
 > [!IMPORTANT]
 > The connector arg is `EMU_KV_TRANSFER_ARG`, not `KV_TRANSFER_ARG`. The value is
 > the identical JSON the GPU stack uses — this really is the same recipe — but
-> the Makefile `export`s `KV_TRANSFER_ARG` at file scope (`Makefile:90`), so
+> the Makefile `export`s `KV_TRANSFER_ARG` at file scope (`Makefile:168`), so
 > reusing that name attaches the MP connector to the **plain** `emulate` profile
 > as well, and `make emulate-test` then hangs for 300 s waiting on an lmcache
 > server that profile never starts.

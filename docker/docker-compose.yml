@@ -653,11 +653,11 @@ services:
     depends_on: [loki]
 
   # prometheus: scrapes all stack targets by container name via the aic network.
-  # Behind the `monitoring` profile — start with `make up-monitoring` or
+  # Behind the `monitoring` profile — start with `make up` or
   # `docker compose --profile cache --profile monitoring up`.
   # TSDB written to AIC_METRICS_DIR (default: ../logs/prometheus).
   # PROM_UID/PROM_GID must be set so prometheus can write the TSDB dir;
-  # `make up-monitoring` sets them automatically to the current user.
+  # `make up` sets them automatically to the current user.
   # ---------------------------------------------------------------------------
   prometheus:
     profiles: [monitoring, monitoring-base]
@@ -749,7 +749,7 @@ services:
   # ---------------------------------------------------------------------------
   # nvme-exporter: NVMe Prometheus exporter on :9998.
   # Behind the `monitoring` profile.  Requires a pre-built image:
-  #   make monitoring-build-exporters
+  #   make build  (the default bake group includes both exporters)
   # CAP_SYS_ADMIN + /dev bind-mount for nvme-cli ioctl; no host networking needed.
   # ---------------------------------------------------------------------------
   nvme-exporter:
@@ -767,7 +767,7 @@ services:
   # ---------------------------------------------------------------------------
   # rdma-exporter: RDMA/RoCE sysfs Prometheus exporter on :9879.
   # Behind the `monitoring` profile.  Requires a pre-built image:
-  #   make monitoring-build-exporters
+  #   make build  (the default bake group includes both exporters)
   # Reads RDMA stats from sysfs only; no host networking or extra caps needed.
   # ---------------------------------------------------------------------------
   rdma-exporter:

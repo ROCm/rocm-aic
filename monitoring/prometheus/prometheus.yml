@@ -6,7 +6,7 @@
 #
 # Prometheus runs on the `aic` Docker bridge network (see docker-compose.yml),
 # so inference stack targets are reached by container name. This works for:
-#   - `make up-monitoring`: all services on the aic network, names resolve via DNS
+#   - `make up`: all services on the aic network, names resolve via DNS
 #   - `make monitoring-up` (legacy cliff sbatch path): prometheus runs in the
 #     main compose file's monitoring-base profile on the same aic network.
 #

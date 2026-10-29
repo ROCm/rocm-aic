@@ -117,7 +117,8 @@ either never fires or fires spuriously. Every run logs them.
 | `AIC_ACCURACY_MODEL` | `Qwen/Qwen2.5-0.5B-Instruct` | Model to score. Must match what the arms are serving. |
 | `AIC_ACCURACY_DELTA` | `0.02` | Allowed tiered-vs-baseline gap, **two-sided**. |
 | `AIC_ACCURACY_REQUIRED` | unset | `1` = an unreachable endpoint fails instead of skipping. Set by the CI driver. |
-| `AIC_ACCURACY_CONCURRENT` | `32` | `lm_eval` request concurrency. |
+| `AIC_ACCURACY_CONCURRENT` | `4` | `lm_eval` request concurrency. |
+| `AIC_ACCURACY_LIMIT` | unset | Cap gsm8k items scored per arm; widens the absolute floor by 3× the binomial SE. |
 | `AIC_ACCURACY_BASELINE_URL` | unset | VRAM-only arm, e.g. `http://172.18.0.4:8000/v1`. |
 | `AIC_ACCURACY_TIERED_URL` | unset | LMCache/NIXL arm. |
 | `AIC_ACCURACY_REFERENCE_SCORE` | unset | Pre-restart score; enables the restart assertion. |
@@ -127,12 +128,12 @@ either never fires or fires spuriously. Every run logs them.
 
 `DELTA = 0.02` is ~6σ of measured baseline noise, not a guess.
 
-**Every phase scores the same 1319 items, and there is deliberately no item-cap
-knob.** `DELTA` and `FLOOR_RTOL = 0.05` are computed for the full set of
-questions, and would have to be modified to account for smaller sample size
-if we ever scored a subset of questions. For a short local run, pass `--limit`
-to `lm_eval` in `_score()` on a scratch commit rather than reintroducing the
-knob.
+**Every phase scores the same items**, 1319 by default. `DELTA` and
+`FLOOR_RTOL = 0.05` are computed for the full set of questions, so a capped run
+cannot simply reuse them: setting `AIC_ACCURACY_LIMIT` widens the absolute floor
+by 3× the binomial standard error to compensate. `DELTA` is left alone, because
+both arms sample the same items and the binomial term cancels out of the
+differential. `make accuracy-test-very-fast` caps at 100 items.
 
 **The tiered arm is ~70× slower to score** (48m55s vs ~40s) — that is what
 `timeout-minutes` is set from, and the single thing standing between this gate

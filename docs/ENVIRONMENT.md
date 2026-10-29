@@ -2,30 +2,31 @@
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `ROCM_ARCH` | auto-detected | GPU arch, e.g. `gfx942` |
-| `AITER_REF` | `v0.1.19` | Pinned ROCm AITER release installed into every image from its matching ROCm 7.2 CPython 3.12 wheel; override only with a validated release wheel and FlashAttention pair |
-| `FLASH_ATTN_REF` | `0e60e394` | Pinned ROCm FlashAttention revision installed into every image; override only when validating a new pair with AITER |
+| `ROCM_ARCH` | auto-detected | GPU arch, e.g. `gfx942`; `;`-separated list for a multi-arch build |
 | `HF_TOKEN` | — | HuggingFace access token (required) |
+| `HF_TOKEN_FILE` | — | Path to a file holding the token; used when `HF_TOKEN` is unset |
 | `VLLM_MODEL` | `openai/gpt-oss-120b` | Model to serve |
 | `NVME_DATA` | `/mnt/lmcache-nvme` | Host path for NVMe L2a pool |
 | `NFS_DATA` | `/mnt/lmcache-nfs` | Host path for NFS-over-RDMA L2b pool |
 | `GDS_SLAB_DATA` | — | Host path for GDS NVMe slab (GDS L1 mode only) |
 | `GDS_MODE` | — | Set to `1` to enable GDS L1 mode |
-| `AIC_L2_BACKEND` | `nixl` | LMCache L2 backend: `nixl` (AIS_MT NVMe + POSIX NFS) or `local_disk` (native LocalDiskBackend via a mounted config) |
+| `AIC_L2_BACKEND` | `nixl` | LMCache L2 backend: `nixl` (AIS_MT NVMe + POSIX NFS), `nixl_posix` (NIXL POSIX plugin — no hipFile P2PDMA, so this is the RDNA / CPU-node choice), `nixl_posix_dynamic`, `local_disk` (native LocalDiskBackend via a mounted config), or `none` (DRAM-only L1) |
 | `KV_TRANSFER_ARG` | LMCacheMPConnector JSON | vLLM `--kv-transfer-config` arg; empty = plain vLLM (the cliff `vram` baseline). Wrap the JSON in single quotes |
 | `VLLM_IPC_MODE` | `service:lmcache` | vLLM IPC namespace mode. Cache-backed runs join LMCache's shareable namespace; use `shareable` when launching vLLM alone |
 | `AIC_SHM_SIZE` | `64gb` | Capacity of the private `/dev/shm` used by LMCache and vLLM; increase if LMCache's L1 request is larger |
-| `LMCACHE_L1_SIZE_GB` | `20` | MP server L1 cap in GiB (DRAM L1 in nvme mode, hipFile slab size in GDS mode) |
+| `LMCACHE_L1_SIZE_GB` | `20` | MP server L1 cap in GiB (DRAM L1 in nvme mode, hipFile slab size in GDS mode). Lower it on small-VRAM nodes, or nothing ever evicts to L2 |
+| `LMCACHE_MAX_GPU_WORKERS` | `4` | Parallel STORE/RETRIEVE worker threads. `1` serializes all clients onto one thread; raise under concurrent load, drop to `1` for a single client to save GPU memory |
 | `LMCACHE_NVME_POOL` | `4096` | NIXL pool slots for NVMe adapter |
 | `LMCACHE_NVME_SLOT_SIZE` | `268435456` | NIXL file size per NVMe pool slot, bytes (256 MiB) |
 | `LMCACHE_NFS_POOL` | `1024` | NIXL pool slots for NFS adapter |
 | `VLM_BLOCK_SIZE` | `64` | vLLM `--block-size`; set this to match the model and connector cache geometry |
+| `VLM_LOAD_FORMAT` | `fastsafetensors` | vLLM `--load-format`. fastsafetensors uses GDS, which is CDNA-only — use `auto` on RDNA |
 | `VLM_ATTENTION_BACKEND` | `TRITON_ATTN` | vLLM `--attention-backend` (TRITON_ATTN supports KV connectors) |
 | `VLM_KV_CACHE_DTYPE` | `fp8` | vLLM `--kv-cache-dtype` (`auto` for non-fp8 arches) |
 | `VLLM_EXTRA_ARGS` | — | Extra vLLM args appended verbatim (e.g. `--hf-overrides '{...}'`; single-quote embedded JSON) |
-| `COMPOSE_PLUGIN_VERSION` | `v2.40.0` | docker compose v2 plugin version installed by `make ensure-compose` / `ensure_compose` when missing |
+| `COMPOSE_PLUGIN_VERSION` | `v5.5.1` | docker compose v2 plugin version installed by `make ensure-compose` / `ensure_compose` when missing |
 | `AIC_TINY_MODEL` | `Qwen/Qwen2.5-0.5B-Instruct` | Model served by `make tiny-test` (end-to-end serve check) |
-| `HF_HOME` | `~/.cache/huggingface` (`/shared_nfs/huggingface` on SPUR) | Persistent Hugging Face cache used by normal, cliff, monitoring, and tiny-model paths |
+| `HF_HOME` | `~/.cache/huggingface` (`$AIC_SHARED_NFS/huggingface` on SPUR) | Persistent Hugging Face cache used by normal, cliff, monitoring, and tiny-model paths |
 | `TENSOR_PARALLEL_SIZE` | `1` | vLLM tensor parallel degree |
 | `GPU` | `0` | Local fallback GPU when no scheduler visibility variable is set. |
 | `AIC_ROCR_VISIBLE` | resolved GPU set | `ROCR_VISIBLE_DEVICES` for every container with `/dev/kfd`. **Absolute** host GPU IDs (e.g. `3` or `2,5`). On standard Slurm, preserves `ROCR_VISIBLE_DEVICES`, then `HIP_VISIBLE_DEVICES`, then `CUDA_VISIBLE_DEVICES`; on SPUR it comes from the controller allocation and an unresolvable allocation fails the job. |
@@ -36,7 +37,29 @@
 | `AIC_NVME_MOUNT` | `/mnt/aic-lmcache` | Mountpoint used when auto-provisioning a spare NVMe (left mounted for reuse) |
 | `AIC_MONITORING` | `1` | Auto-start the Prometheus sidecar in cliff sbatch runs (`0` to skip) |
 | `AIC_METRICS_DIR` | `logs/<job-id>/prometheus` (cliff) | Prometheus TSDB dir — bind-mount an NFS path here |
-| `AIC_EXPORTERS` | `1` (cliff) / `0` (make) | Also launch containerized node + AMD GPU exporters |
+| `AIC_EXPORTERS` | `safe` (cliff) / `0` (make) | Exporter fleet mode: `0` (none), `safe` (container-PID, SPUR default), `1` (full fleet, needs `--pid=host`). See [METRICS_TELEMETRY.md](METRICS_TELEMETRY.md) |
+
+## Build
+
+These affect `make build` / `make wheels` only; they are not read at run time.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `BUILD_JOBS` | all cores | Cap parallel compile jobs; lower it on low-RAM hosts |
+| `AIC_CACHE_DIR` | — (empty on a workstation, shared buildcache on SPUR) | BuildKit layer-cache root. Empty disables the cache; layers are stored per arch under `<dir>/<arch-slug>/` |
+| `AIC_CACHE_MODE` | `max` | BuildKit cache export mode |
+| `AIC_BUILDX_BUILDER` | `aic-local` | buildx builder name; created with the `docker-container` driver if absent |
+| `TLS_CERT` | — | Path to a corporate CA cert (e.g. ZScaler), passed as a BuildKit secret and never baked into the image |
+| `WHEELS_DIR` | `wheels-out` | Output directory for `make wheels` |
+
+Framework pins (`ROCM_VERSION`, `PYTORCH_REF`, `PYTORCH_SERIES`,
+`TORCHVISION_REF`, `VLLM_REF`, `AITER_REF`, `FLASH_ATTN_REF`, `LMCACHE_REF`,
+`NIXL_REF`, `HSA_SNOOP_REF`, `LLM_EMU_REF`) and their matching `*_GIT_URL`
+variables are read from the Dockerfile `ARG`s / `docker/docker-bake.hcl` and are
+only forwarded when you override them. They are part of the image tag, so a
+build with an overridden pin cannot be confused with a stock one. Current values
+are in the stack table in [the README](../README.md); override a pin only
+against a validated combination.
 
 ## Emulation mode and profile capture
 
@@ -63,7 +86,7 @@ See [EMULATE.md](EMULATE.md) for the workflow these belong to.
 | `AIC_EMULATE_PROFILE_PACK` | `/opt/llm-emu/profiles/MI300X-Qwen3-8B.json` | Pack used by `make emulate-test` |
 | `AIC_EMULATE_PACK_HOST` | — | Host dir of packs to mount for `make emulate-test` / `emulate-validate` |
 | `AIC_EMULATE_TEST_NODE` / `AIC_EMULATE_TEST_CONSTRAINT` | — / `CPUONLY` | Node selection for the CPU-only emulation jobs |
-| `AIC_CAPTURE_MODEL` | `Qwen/Qwen3-8B` | Model served during `make profile-capture` |
+| `AIC_CAPTURE_MODEL` | `Qwen/Qwen3-8B` (`Qwen/Qwen2.5-3B-Instruct` for `capture-profile-local`) | Model served during the profile capture |
 | `AIC_CAPTURE_SWEEP` | 9 points | `input_len,output_len,concurrency,num_prompts` list driving the capture |
 | `AIC_CAPTURE_DIR` | `<image-dir>/profiles` | Where pack, trace, provenance and benchmark results land |
 | `AIC_CAPTURE_HF_HOME` | `<image-dir>/capture-hf` | HF cache for the capture serve (real weights, so size it accordingly) |
@@ -83,15 +106,19 @@ one job and asserts that routing KV through DRAM/NVMe did not change the
 answers. See [`tests/accuracy/README.md`](../tests/accuracy/README.md) for what
 each assertion catches and how to add a model.
 
-Every scoring pass asks the full gsm8k split; there is no item cap to set and
-no way to drop the baseline arm. Both knobs existed to make a cheap PR variant,
-and that variant skipped the differential — the one assertion the gate is for.
+A scoring pass asks the full 1319-item gsm8k split by default. There is no way
+to drop the baseline arm: that knob existed to make a cheap PR variant, and the
+variant skipped the differential — the one assertion the gate is for.
+`AIC_ACCURACY_LIMIT` caps the items per arm instead, which keeps the
+differential and widens the absolute floor by 3× the binomial SE to compensate
+(`make accuracy-test-very-fast` sets it to 100).
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `AIC_ACCURACY_MODEL` | `$AIC_TINY_MODEL` | Model to score. Must match what the arms serve |
 | `AIC_ACCURACY_DELTA` | `0.02` | How far the tiered arm may fall below the baseline arm before it counts as corruption |
-| `AIC_ACCURACY_CONCURRENT` | `32` | `lm_eval` request concurrency |
+| `AIC_ACCURACY_LIMIT` | — | Cap gsm8k items scored per arm. Unset = full split |
+| `AIC_ACCURACY_CONCURRENT` | `4` | `lm_eval` request concurrency |
 | `AIC_ACCURACY_BASELINE_URL` | — | Baseline arm base URL, e.g. `http://172.18.0.4:8000/v1`. Only needed when running pytest by hand; the driver supplies it |
 | `AIC_ACCURACY_TIERED_URL` | — | Tiered arm base URL. Unset or unreachable endpoints skip cleanly rather than failing |
 | `AIC_ACCURACY_BASELINE_SCORE` | — | Pre-measured baseline score. The arms share a container name, a port and the GPU, so the driver scores them sequentially and passes the first arm's number forward |
