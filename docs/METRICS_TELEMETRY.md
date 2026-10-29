@@ -87,6 +87,11 @@ make endpoints   # → prints the Grafana URL to open
 [ENVIRONMENT.md](ENVIRONMENT.md#monitoring); `docker/docker-compose.yml` owns
 them.
 
+The `monitoring` profile also starts **Loki** (`grafana/loki:3.5.0`) and
+**Grafana Alloy** (`grafana/alloy:v1.8.3`); Alloy tails the stack's container
+logs via the Docker socket and ships them to Loki, so container logs are
+queryable from the same Grafana as the metrics.
+
 The **AIC Overview** dashboard's main rows:
 
 | Row | Key panels |
@@ -569,9 +574,11 @@ make down     # stop stack and monitoring (TSDB retained)
 
 ## hsa-snoop (`:9488`)
 
-[sbates130272/hsa-snoop](https://github.com/sbates130272/hsa-snoop) is compiled
-into the `rocm-aic` image (`-DHSA_SNOOP_PROMETHEUS=ON`). It exports HSA AQL
-dispatch metrics and AIS P2P storage counters.
+[sbates130272/hsa-snoop](https://github.com/sbates130272/hsa-snoop) is built
+with `-DHSA_SNOOP_PROMETHEUS=ON` into its own sidecar image,
+`aic-hsa-snoop:<tag>` (`HSA_SNOOP_IMAGE`), produced by `make build` alongside
+the rest of the stack. It exports HSA AQL dispatch metrics and AIS P2P storage
+counters.
 
 **PID namespace modes:**
 

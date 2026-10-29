@@ -8,7 +8,7 @@
 # so inference stack targets are reached by their fixed aic-* aliases, which only
 # that stack's containers answer to.  The container names carry the AIC_STACK
 # prefix instead, so this one config serves every stack. This works for:
-#   - `make up-monitoring`: all services on the aic network, names resolve via DNS
+#   - `make up`: all services on the aic network, names resolve via DNS
 #   - `make monitoring-up` (legacy cliff sbatch path): prometheus runs in the
 #     main compose file's monitoring-base profile on the same aic network.
 #
