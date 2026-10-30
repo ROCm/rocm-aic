@@ -4,7 +4,7 @@
 # Infrastructure targets: monitoring, export tarball, internal helpers.
 
 .PHONY: monitoring-up monitoring-down monitoring-logs \
-        export check-hf-token check-gds-slab prep-dirs prep-kvbench-dirs
+        export check-bake check-hf-token check-gds-slab prep-dirs prep-kvbench-dirs
 
 monitoring-up: ensure-compose
 	@mkdir -p "$(AIC_METRICS_DIR)"
@@ -26,6 +26,20 @@ export:
 			--transform='s|^|$(EXPORT_PREFIX)/|' \
 			-czf "$(EXPORT_TARBALL)" -T -
 	@echo "Wrote $(EXPORT_TARBALL)"
+
+# Guard for every target that builds or runs an aic-* image.  The Makefile
+# resolves its pins and the image tag from docker/docker-bake.hcl at parse time
+# and swallows the error there, so that a docker-less host can still run `help`,
+# `list-vars` or `venv`.  This is where that failure surfaces: re-run the
+# resolver so the caller sees why, and stop rather than carrying on with an
+# empty tag (which used to silently become `:latest`).
+check-bake:
+	@if [ -z "$(AIC_BAKE_OK)" ]; then \
+		echo "ERROR: could not resolve the build pins from docker/docker-bake.hcl." >&2; \
+		echo "       Re-running the resolver to show why:" >&2; \
+		"$(REPO_ROOT)/docker/scripts/aic-bake-vars.sh" >/dev/null || true; \
+		exit 1; \
+	fi
 
 check-hf-token:
 	@if [ -z "$$HF_TOKEN" ] && [ -n "$(HF_TOKEN_FILE)" ] && [ -r "$(HF_TOKEN_FILE)" ]; then \

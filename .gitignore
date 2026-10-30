@@ -29,6 +29,9 @@ rdma-test-*.err
 # Codespell dictionary cache
 dictionary.dic
 
+# Build pins the Makefile resolves from docker/docker-bake.hcl on each run.
+.make/
+
 # AI assistant / tool caches
 .claude/
 .cline_storage/

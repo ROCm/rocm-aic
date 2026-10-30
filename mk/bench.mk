@@ -52,10 +52,10 @@ plot: prep-dirs
 		--output-dir "$(BENCH_LOGDIR)/plots/"
 	@echo "Charts written to $(BENCH_LOGDIR)/plots/"
 
-kvbench-build: ensure-compose
+kvbench-build: check-bake ensure-compose
 	$(COMPOSE) --profile kvbench build kvbench
 
-kvbench-up: ensure-compose prep-kvbench-dirs
+kvbench-up: check-bake ensure-compose prep-kvbench-dirs
 	KVBENCH_IMAGE_REF="$(KVBENCH_IMAGE_REF)" $(COMPOSE) --profile kvbench up --build -d kvbench client
 	@echo "KVBench is starting on http://localhost:$(KVBENCH_HOST_PORT) and http://aic-kvbench:$(KVBENCH_PORT) inside compose"
 
@@ -65,7 +65,7 @@ kvbench-logs:
 kvbench-down:
 	$(COMPOSE) --profile kvbench down --remove-orphans
 
-cliff-kvbench-local: ensure-compose prep-kvbench-dirs
+cliff-kvbench-local: check-bake ensure-compose prep-kvbench-dirs
 	@echo "=== cliff-kvbench-local: $(KVBENCH_IMAGE_REF) model=$${BENCH_MODEL:-$(KVBENCH_MODEL)} ==="
 	@KVBENCH_IMAGE_REF="$(KVBENCH_IMAGE_REF)" $(COMPOSE) --profile kvbench up --build -d kvbench client
 	@echo "Waiting up to $(KVBENCH_READY_S)s for KVBench /v1/models ..."
@@ -114,7 +114,7 @@ AIC_EMULATE_STRESS_ISL    ?= 512
 AIC_EMULATE_STRESS_OSL    ?= 128
 AIC_EMULATE_STRESS_ITERS  ?= 5
 
-test-emulate-local: ensure-compose prep-dirs
+test-emulate-local: check-bake ensure-compose prep-dirs
 	@echo "=== test-emulate-local: IMAGE_REF=$(IMAGE_REF) model=$(AIC_EMULATE_MODEL) ==="
 	@mkdir -p "$(AIC_METRICS_DIR)"
 	@PROM_UID="$$(id -u)" PROM_GID="$$(id -g)" \
@@ -167,7 +167,7 @@ test-emulate-local: ensure-compose prep-dirs
 	$(COMPOSE) --profile emulate down --remove-orphans >/dev/null 2>&1; \
 	[ "$$rc" -eq 0 ] && echo "=== test-emulate-local PASSED ===" || { echo "=== test-emulate-local FAILED ===" >&2; exit 1; }
 
-stress-emulate-local: ensure-compose prep-dirs
+stress-emulate-local: check-bake ensure-compose prep-dirs
 	@echo "=== stress-emulate-local: $(IMAGE_REF) model=$(AIC_EMULATE_MODEL) ==="
 	@mkdir -p "$(AIC_METRICS_DIR)"
 	IMAGE_REF="$(IMAGE_REF)" VLLM_MODEL="$(AIC_EMULATE_MODEL)" \
@@ -211,7 +211,7 @@ AIC_CAPTURE_SWEEP ?= 128,16,1,12 128,16,8,64 512,64,1,8 512,64,4,32 \
                      2048,64,1,6 2048,64,4,24 4096,64,1,4 4096,64,4,16
 AIC_CAPTURE_WARMUP_SKIP ?= 5
 
-capture-profile-local: prep-dirs
+capture-profile-local: check-bake prep-dirs
 	@test -e /dev/kfd || { echo "ERROR: /dev/kfd not found — GPU not accessible here"; exit 1; }
 	@test -n "$(ROCM_ARCH)" || { echo "ERROR: ROCM_ARCH empty" >&2; exit 1; }
 	@mkdir -p "$(AIC_CAPTURE_DIR)/bench"
@@ -326,14 +326,18 @@ RJ_NVME_MOUNT    ?= /mnt/lmcache-nvme
 # PyTorch + vLLM compile, so set AIC_CACHE_DIR to make one incremental.
 RJ_FORCE_BUILD   ?= 0
 # The built image tag for RJ_ROCJITSU_ARCH (computed at make time).
+# Its own bake call: this tag is for RJ_ROCJITSU_ARCH, not the host's ROCM_ARCH.
+# stderr is dropped because this runs at parse time, on every invocation --
+# `make help` on a docker-less host must not print a build diagnostic.  The
+# target itself depends on check-bake, which reports the failure properly.
 _RJ_IMAGE_TAG    := $(shell ROCM_ARCH=$(RJ_ROCJITSU_ARCH) $(_FRAMEWORK_VERSION_ENV) \
-                        $(REPO_ROOT)/docker/scripts/aic-image-tag.sh)
+                        $(REPO_ROOT)/docker/scripts/aic-image-tag.sh 2>/dev/null)
 RJ_IMAGE_REF     ?= $(VLLM_IMAGE_NAME):$(_RJ_IMAGE_TAG)
 RJ_LMCACHE_IMAGE_REF ?= $(LMCACHE_IMAGE_NAME):$(_RJ_IMAGE_TAG)
 # lmcache pip version (strip leading 'v' from LMCACHE_REF for pip install)
 _LMCACHE_VER := $(patsubst v%,%,$(LMCACHE_REF))
 
-test-rocjitsu-local: prep-dirs
+test-rocjitsu-local: check-bake prep-dirs
 	@test -c /dev/kvm || { echo "ERROR: /dev/kvm not found — KVM is required" >&2; exit 1; }
 	@test -n "$(HF_TOKEN)" || { echo "ERROR: HF_TOKEN is not set (needed for model download inside VM)" >&2; exit 1; }
 	@echo "=== test-rocjitsu-local: arch=$(RJ_ROCJITSU_ARCH) model=$(RJ_MODEL) image=$(RJ_IMAGE_REF) ==="

@@ -40,7 +40,7 @@ ensure-compose:
 # cache/secret wiring all live in the HCL; the Makefile only forwards env.
 BUILD_PROGRESS ?= auto
 
-build:
+build: check-bake
 	@test -n "$(ROCM_ARCH)" || { \
 		echo "ERROR: ROCM_ARCH empty (install ROCm or set ROCM_ARCH=gfxNNNN)" >&2; exit 1; }
 	@if ! docker buildx inspect $(AIC_BUILDX_BUILDER) >/dev/null 2>&1; then \
@@ -87,7 +87,7 @@ build:
 # target, not a fast local one.  `make dist-wheels` runs the same bake on Slurm.
 WHEELS_DIR ?= $(REPO_ROOT)/wheels-out
 
-wheels:
+wheels: check-bake
 	@test -n "$(ROCM_ARCH)" || { \
 		echo "ERROR: ROCM_ARCH empty (install ROCm or set ROCM_ARCH=gfxNNNN)" >&2; exit 1; }
 	@if ! docker buildx inspect $(AIC_BUILDX_BUILDER) >/dev/null 2>&1; then \
@@ -116,29 +116,29 @@ wheels:
 	find "$(WHEELS_DIR)" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} + ; \
 	bash "$(REPO_ROOT)/.github/scripts/workflows/check-wheels.sh" "$(WHEELS_DIR)" "$(ROCM_ARCH)"
 
-up: ensure-compose check-hf-token prep-dirs
+up: check-bake ensure-compose check-hf-token prep-dirs
 	@mkdir -p "$(AIC_METRICS_DIR)"
 	PROM_UID="$$(id -u)" PROM_GID="$$(id -g)" \
 	    $(COMPOSE_CACHE) --profile monitoring up
 
-up-batch: ensure-compose check-hf-token prep-dirs
+up-batch: check-bake ensure-compose check-hf-token prep-dirs
 	@mkdir -p "$(AIC_METRICS_DIR)"
 	PROM_UID="$$(id -u)" PROM_GID="$$(id -g)" \
 	    $(COMPOSE_CACHE) --profile monitoring up -d
 	@echo "Started. Use 'make logs' to follow or 'make down' to stop."
 
-up-dev: ensure-compose check-hf-token prep-dirs
+up-dev: check-bake ensure-compose check-hf-token prep-dirs
 	@mkdir -p "$(AIC_METRICS_DIR)"
 	PROM_UID="$$(id -u)" PROM_GID="$$(id -g)" \
 	    VLLM_EXTRA_ARGS="--enforce-eager $${VLLM_EXTRA_ARGS}" \
 	    $(COMPOSE_CACHE) --profile monitoring up -d
 	@echo "Started in dev mode (enforce-eager, no CUDA graphs). Use 'make logs' to follow."
 
-up-gds-l1: ensure-compose check-hf-token check-gds-slab prep-dirs
+up-gds-l1: check-bake ensure-compose check-hf-token check-gds-slab prep-dirs
 	@mkdir -p "$(AIC_METRICS_DIR)"
 	PROM_UID="$$(id -u)" PROM_GID="$$(id -g)" GDS_MODE=1 $(COMPOSE_CACHE) --profile monitoring up
 
-up-gds-l1-batch: ensure-compose check-hf-token check-gds-slab prep-dirs
+up-gds-l1-batch: check-bake ensure-compose check-hf-token check-gds-slab prep-dirs
 	@mkdir -p "$(AIC_METRICS_DIR)"
 	PROM_UID="$$(id -u)" PROM_GID="$$(id -g)" GDS_MODE=1 $(COMPOSE_CACHE) --profile monitoring up -d
 	@echo "Started (GDS L1 mode + monitoring). Use 'make logs' to follow or 'make down' to stop."
@@ -180,7 +180,7 @@ venv:
 	@echo "venv ready at $(REPO_ROOT)/.venv"
 	@echo "Activate: source $(REPO_ROOT)/.venv/bin/activate"
 
-vllm-reset-test: check-hf-token prep-dirs
+vllm-reset-test: check-bake check-hf-token prep-dirs
 	@echo "Starting LMCache L1+L2 retrieval test (L1=$(LMCACHE_L1_SIZE_GB)GiB) + NIXL POSIX L2..."
 	@mkdir -p "$(AIC_METRICS_DIR)"
 	PROM_UID="$$(id -u)" PROM_GID="$$(id -g)" \
@@ -213,7 +213,7 @@ vllm-reset-test: check-hf-token prep-dirs
 	$(PYTHON) "$(CURDIR)/benchmarks/vllm_reset_test.py"
 	@echo "Test complete. Run 'make down' to stop the stack."
 
-bench-serve: check-hf-token prep-dirs
+bench-serve: check-bake check-hf-token prep-dirs
 	@echo "Starting AIC multi-turn serving benchmark ($(BENCH_DURATION)min, $(BENCH_SESSIONS) sessions)..."
 	@echo "  Model:       $(VLLM_MODEL)"
 	@echo "  Sessions:    $(BENCH_SESSIONS)  Max tokens/turn: $(BENCH_TOKENS)"

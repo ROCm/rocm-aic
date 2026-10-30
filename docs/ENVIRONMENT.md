@@ -61,14 +61,33 @@ These affect `make build` / `make wheels` only; they are not read at run time.
 | `TLS_CERT` | — | Path to a corporate CA cert (e.g. ZScaler), passed as a BuildKit secret and never baked into the image |
 | `WHEELS_DIR` | `wheels-out` | Output directory for `make wheels` |
 
-Framework pins (`ROCM_VERSION`, `PYTORCH_REF`, `PYTORCH_SERIES`,
-`TORCHVISION_REF`, `VLLM_REF`, `AITER_REF`, `FLASH_ATTN_REF`, `LMCACHE_REF`,
-`NIXL_REF`, `HSA_SNOOP_REF`, `LLM_EMU_REF`) and their matching `*_GIT_URL`
-variables are read from the Dockerfile `ARG`s / `docker/docker-bake.hcl` and are
-only forwarded when you override them. They are part of the image tag, so a
-build with an overridden pin cannot be confused with a stock one. Current values
-are in the stack table in [the README](../README.md); override a pin only
-against a validated combination.
+### Framework pins
+
+`docker/docker-bake.hcl` is the single source of truth for every version pin
+(`ROCM_VERSION`, `PYTORCH_REF`, `PYTORCH_SERIES`, `TORCHVISION_REF`,
+`VLLM_REF`, `AITER_REF`, `FLASH_ATTN_REF`, `LMCACHE_REF`, `NIXL_REF`,
+`HSA_SNOOP_REF`, `LLM_EMU_REF`), their matching `*_GIT_URL` variables, the
+KVBench pins and the exporter versions. The Dockerfile `ARG`s keep their own
+defaults only as a fallback for a plain `docker build`.
+
+The Makefile holds no copy of any of them: `docker/scripts/aic-bake-vars.sh`
+runs one `bake --print` and hands make the resolved values, so `make list-vars`
+can never report a pin the build would not use. Overriding one works the same
+way it does for bake itself, and lands in the image tag — a build with a
+patched pin cannot be confused with a stock one:
+
+```bash
+make build VLLM_REF=v0.29.1
+make list-vars VLLM_REF=v0.29.1   # see the tag it would produce
+```
+
+If that resolve fails — no docker, no buildx, an unparseable HCL — every build
+and compose target stops with an error instead of falling back to `:latest` and
+running whatever image happened to carry that tag. `make check-bake` prints the
+reason. `make help`, `make list-vars` and `make venv` still work without docker.
+
+Current pin values are in the stack table in [the README](../README.md);
+override one only against a validated combination.
 
 ## Emulation mode and profile capture
 

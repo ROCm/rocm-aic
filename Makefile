@@ -15,27 +15,6 @@ override AIC_VERSION := $(strip $(file <$(REPO_ROOT)/VERSION))
 _ROCM_ARCH_DETECTED := $(shell rocm_agent_enumerator 2>/dev/null | grep -E '^gfx' | head -1)
 ROCM_ARCH := $(if $(strip $(ROCM_ARCH)),$(strip $(ROCM_ARCH)),$(_ROCM_ARCH_DETECTED))
 
-# ROCM_VERSION has a single source of truth: the ARG in docker/base/Dockerfile.
-# It is read from there and forwarded to all three image builds, so the vllm and
-# lmcache images cannot drift from the base they are built on.  Must be defined
-# before _FRAMEWORK_VERSION_ENV below, which bakes it into the image tag.
-# Simply-expanded (:=) on purpose: _FRAMEWORK_VERSION_ENV uses
-# $(value ROCM_VERSION), which would otherwise hand on the literal $(shell ...)
-# text instead of the version string.
-ifeq ($(origin ROCM_VERSION),undefined)
-ROCM_VERSION := $(shell sed -n 's/^ARG ROCM_VERSION=//p' $(REPO_ROOT)/docker/base/Dockerfile | head -1)
-endif
-
-# LMCACHE_REF likewise: docker/lmcache/Dockerfile owns the pin (it is what the
-# image tag and the CI pin check read), and it is forwarded to the vllm build
-# too.  The vllm image installs the lmcache client that provides
-# LMCacheMPConnector, and the MP wire protocol has no version negotiation, so
-# client and server must come from the same release.  Also feeds _LMCACHE_VER
-# in mk/bench.mk.  Simply-expanded for the same reason as ROCM_VERSION.
-ifeq ($(origin LMCACHE_REF),undefined)
-LMCACHE_REF := $(shell sed -n 's/^ARG LMCACHE_REF=//p' $(REPO_ROOT)/docker/lmcache/Dockerfile | head -1)
-endif
-
 # PyTorch, vLLM, and all deps are source-built; PYTORCH_REF, VLLM_REF, and
 # LLM_EMU_REF are the key version knobs.  hipFile ships in the ROCm base image.
 _FRAMEWORK_VERSION_ARGS := AIC_VERSION ROCM_VERSION PYTORCH_REF PYTORCH_SERIES TORCHVISION_REF VLLM_REF LLM_EMU_REF AITER_REF FLASH_ATTN_REF LMCACHE_REF NIXL_REF HSA_SNOOP_REF
@@ -49,10 +28,42 @@ _FRAMEWORK_ARGS := $(_FRAMEWORK_VERSION_ARGS) $(_FRAMEWORK_URL_ARGS)
 
 _single_quote := '
 _shell_quote = '$(subst $(_single_quote),'"'"',$(1))'
+
+# ---- Values resolved from docker/docker-bake.hcl ----------------------------
+# The HCL owns every version pin; this Makefile keeps no second copy, so a pin
+# can never drift between what `make` reports and what the build uses.
+# docker/scripts/aic-bake-vars.sh runs one `bake --print` and emits:
+#
+#   IMAGE_TAG  ROCM_VERSION  LMCACHE_REF  KVBENCH_GIT_URL  KVBENCH_REF
+#   KVBENCH_IMAGE_TAG  NVME_EXPORTER_VERSION  RDMA_EXPORTER_VERSION
+#   AIC_BAKE_OK := 1
+#
+# Only pins the caller actually overrode are forwarded into that call -- a
+# bake-derived value must not be fed back in, and a command-line override is not
+# in the environment the script would otherwise inherit.
+_USER_PIN_ENV := $(foreach _arg,$(_FRAMEWORK_ARGS),$(if $(filter command line environment override,$(origin $(_arg))),$(_arg)=$(call _shell_quote,$(value $(_arg)))))
+
+# Resolved into a generated fragment rather than $(eval $(shell ...)): $(shell)
+# folds newlines into spaces, which would run all eight assignments together
+# into the first value.  Regenerated on every invocation because the answer
+# depends on the overrides this one was given; removed on failure so a stale
+# fragment can never stand in for a resolve that did not happen.
+#
+# Best-effort at parse time: a host without docker can still run `make help`,
+# `make list-vars` or `make venv`.  Anything that touches the build fails loudly
+# instead, via the check-bake guard in mk/infra.mk.
+_BAKE_VARS_MK := $(REPO_ROOT)/.make/bake-vars.mk
+$(shell mkdir -p $(dir $(_BAKE_VARS_MK)) && \
+    ROCM_ARCH=$(ROCM_ARCH) $(_USER_PIN_ENV) \
+        $(REPO_ROOT)/docker/scripts/aic-bake-vars.sh > $(_BAKE_VARS_MK).tmp 2>/dev/null \
+    && mv $(_BAKE_VARS_MK).tmp $(_BAKE_VARS_MK) \
+    || rm -f $(_BAKE_VARS_MK) $(_BAKE_VARS_MK).tmp)
+-include $(_BAKE_VARS_MK)
+
 _FRAMEWORK_VERSION_ENV := $(foreach _arg,$(_FRAMEWORK_VERSION_ARGS),$(if $(filter undefined,$(origin $(_arg))),,$(_arg)=$(call _shell_quote,$(value $(_arg)))))
 
-_IMAGE_TAG := $(shell ROCM_ARCH=$(ROCM_ARCH) $(_FRAMEWORK_VERSION_ENV) $(REPO_ROOT)/docker/scripts/aic-image-tag.sh)
-IMAGE_TAG  ?= $(if $(_IMAGE_TAG),$(_IMAGE_TAG),latest)
+# No `latest` fallback: an unresolved tag used to silently produce rocm-aic:latest
+# and hand you whatever image happened to be sitting under that name.
 IMAGE_REF          := $(IMAGE_NAME):$(IMAGE_TAG)
 VLLM_IMAGE_REF     := $(VLLM_IMAGE_NAME):$(IMAGE_TAG)
 LMCACHE_IMAGE_REF  := $(LMCACHE_IMAGE_NAME):$(IMAGE_TAG)
@@ -101,10 +112,10 @@ BENCH_ENDPOINT    ?= http://localhost:8000
 BENCH_MODEL       ?= $(VLLM_MODEL)
 
 # ---- KVBench container -----------------------------------------------------
-KVBENCH_GIT_URL           ?= https://github.com/wvaske/llm-kv-passthrough.git
-KVBENCH_REF               ?= 177cf4e7c46ece8e03a701f89b60cd3a329f45fd
+# KVBENCH_GIT_URL, KVBENCH_REF and KVBENCH_IMAGE_TAG come from the bake file
+# (see the aic-bake-vars.sh block above); only the knobs bake has no opinion on
+# live here.
 KVBENCH_IMAGE_NAME        ?= aic-kvbench
-KVBENCH_IMAGE_TAG         ?= 177cf4e
 KVBENCH_IMAGE_REF         ?= $(KVBENCH_IMAGE_NAME):$(KVBENCH_IMAGE_TAG)
 KVBENCH_MODEL             ?= llama-3.1-8b
 KVBENCH_GPU_PROFILE       ?= H100_SXM
@@ -182,8 +193,7 @@ HSA_SNOOP_IMAGE_NAME  ?= aic-hsa-snoop
 HSA_SNOOP_IMAGE_REF   := $(HSA_SNOOP_IMAGE_NAME):$(IMAGE_TAG)
 HSA_SNOOP_IMAGE       ?= $(HSA_SNOOP_IMAGE_REF)
 export HSA_SNOOP_IMAGE_NAME HSA_SNOOP_IMAGE_REF HSA_SNOOP_IMAGE
-NVME_EXPORTER_VERSION ?= 3.0.0
-RDMA_EXPORTER_VERSION ?= 0.7.3
+# NVME_EXPORTER_VERSION / RDMA_EXPORTER_VERSION come from the bake file.
 
 PYTHON := $(if $(wildcard $(REPO_ROOT)/.venv/bin/python3),$(REPO_ROOT)/.venv/bin/python3,python3)
 
@@ -270,6 +280,8 @@ help:
 	@echo ""
 	@echo "Build (local, no Slurm):"
 	@echo "  ensure-compose          Install the docker compose v2 plugin if missing (user-local)"
+	@echo "  check-bake              Report why the pins in docker/docker-bake.hcl did not resolve"
+	@echo "                          (every build and compose target depends on this)"
 	@echo "  build                   Build the whole local stack in one bake pass:"
 	@echo "                            aic-base (torch + torchvision + NIXL), aic-vllm,"
 	@echo "                            aic-lmcache, aic-hsa-snoop, and the nvme/rdma exporters."
@@ -400,7 +412,8 @@ list-vars:
 	@echo "  HF_TOKEN_FILE                $(if $(strip $(HF_TOKEN_FILE)),$(HF_TOKEN_FILE),<unset — alternative to HF_TOKEN>)"
 	@echo "  ROCM_ARCH                    $(if $(strip $(ROCM_ARCH)),$(ROCM_ARCH),<empty — install ROCm or set it>)"
 	@echo ""
-	@echo "Images:"
+	@echo "Images (resolved from docker/docker-bake.hcl):"
+	@echo "  bake resolve                 $(if $(AIC_BAKE_OK),ok,FAILED — run 'make check-bake' for the reason)"
 	@echo "  AIC_VERSION                  $(AIC_VERSION)"
 	@echo "  ROCM_VERSION                 $(ROCM_VERSION)"
 	@echo "  LMCACHE_REF                  $(LMCACHE_REF)"
@@ -409,9 +422,9 @@ list-vars:
 	@echo "  LMCACHE_IMAGE_REF            $(LMCACHE_IMAGE_REF)"
 	@echo "  HSA_SNOOP_IMAGE_REF          $(HSA_SNOOP_IMAGE_REF)"
 	@echo "  KVBENCH_IMAGE_REF            $(KVBENCH_IMAGE_REF)"
-	@echo "  (other framework pins live in docker/docker-bake.hcl and the Dockerfile ARGs;"
-	@echo "   override one and it lands in IMAGE_TAG, so a patched build is never mistaken"
-	@echo "   for a stock one)"
+	@echo "  (the bake file owns every pin; this Makefile keeps no second copy."
+	@echo "   Override one and it lands in IMAGE_TAG, so a patched build is never"
+	@echo "   mistaken for a stock one.  See docker/docker-bake.hcl for the full set.)"
 	@echo ""
 	@echo "Build:"
 	@echo "  BUILD_JOBS                   $(if $(strip $(BUILD_JOBS)),$(BUILD_JOBS),<all cores>)"
