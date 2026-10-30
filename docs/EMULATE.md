@@ -230,7 +230,7 @@ make capture-profile-local \
 
 The local target uses the same flow as the cluster path but runs `docker run`
 directly instead of submitting to sbatch. Output lands in `AIC_CAPTURE_DIR`
-(default `profiles/captures/`). See `make help` for all knobs.
+(default `profiles/captures/`). See `make list-vars` for all knobs.
 
 Both paths run a **real serve on a real GPU** with `VLLM_EMULATOR_TRACE_STEP_CYCLE=1`
 — a passive measurement; the emulator itself is *not* enabled — drives a

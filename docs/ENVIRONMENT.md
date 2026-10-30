@@ -1,5 +1,14 @@
 # Key Environment Variables
 
+This table is the reference for what each variable means. For what they are set
+to *right now* — defaults, SPUR overrides and anything you pass on the command
+line, all resolved — run:
+
+```bash
+make list-vars
+make list-vars ROCM_ARCH=gfx1201 AIC_SPUR_CLUSTER=1   # see the effect of an override
+```
+
 | Variable | Default | Description |
 | --- | --- | --- |
 | `ROCM_ARCH` | auto-detected | GPU arch, e.g. `gfx942`; `;`-separated list for a multi-arch build |

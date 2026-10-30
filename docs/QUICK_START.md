@@ -1,7 +1,12 @@
 # Quick Start
 
-All commands run from the repo root with `make <target>`. Run `make help` for
-the full target list and the currently-resolved values of every knob.
+All commands run from the repo root with `make <target>`. `make help` lists
+every target; `make list-vars` prints the current value of every knob, with
+command-line overrides applied:
+
+```bash
+make list-vars ROCM_ARCH=gfx1201
+```
 
 ## 1. Build the images
 
@@ -25,7 +30,7 @@ One `make build` produces the whole local stack in a single pass:
 `aic-vllm`, `aic-lmcache` and `aic-hsa-snoop` are also tagged `:latest`.
 
 The image tag encodes `AIC_VERSION`, the ROCm version, the framework pins and
-`ROCM_ARCH`. `make help` prints the tag `make build` will produce.
+`ROCM_ARCH`. `make list-vars` prints the tag `make build` will produce.
 
 > **Low on RAM?** Cap compile parallelism:
 >
