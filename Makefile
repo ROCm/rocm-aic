@@ -522,6 +522,7 @@ list-vars:
 	@printf '\n$(_AIC_B)$(_AIC_X)LAYER CACHE$(_AIC_R)\n'
 	@printf '  $(_AIC_G)%-38s$(_AIC_R) %s\n' \
 	    'AIC_BUILDX_BUILDER' '$(AIC_BUILDX_BUILDER)' \
+	    'AIC_BUILDKITD_CONFIG' '$(AIC_BUILDKITD_CONFIG)' \
 	    'AIC_CACHE_MODE' '$(or $(AIC_CACHE_MODE),<bake default>)' \
 	    'AIC_CACHE_REF' '$(or $(AIC_CACHE_REF),<empty>)' \
 	    'AIC_CACHE_DIR' '$(or $(AIC_CACHE_DIR),<empty: no local cache>)' \

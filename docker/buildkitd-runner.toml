@@ -1,0 +1,9 @@
+[log]
+  max-size = -1
+
+[worker.oci]
+  max-parallelism = 2
+  gc = true
+  reservedSpace = "10GB"
+  maxUsedSpace = "300GB"
+  minFreeSpace = "20%"
