@@ -1,0 +1,1818 @@
+# LMCache: io_uring dma-buf GDS backend and an NVMe direct transfer path
+#
+# Proof of concept; see poc/kv-sgl-dmabuf/README.md.  Not upstream.
+#
+# Adds a GDS L1 backend, ``iouring_dmabuf`` (``--gds-l1-backend``), that needs
+# no vendor file library: a registered GPU buffer is exported as a dma-buf and
+# registered with io_uring as a fixed buffer against the slab, and the NVMe
+# driver points its commands at device memory.  It needs a kernel with the
+# io_uring dma-buf read/write series, and a slab on XFS or a raw NVMe device.
+#
+# On top of it, with LMCACHE_NVME_DIRECT_KV=1, slab-backed chunks move straight
+# between the slab and the engine's paged KV blocks: one vectored request per
+# chunk, which the kernel turns into NVMe commands with an SGL data descriptor
+# per KV block, in place of a staging read plus the block transfer kernel.
+# That needs the vectored dma-buf kernel patch, and a dma-buf of the KV
+# memory: the fd the engine exports when it registers its KV cache through
+# the VMM API (lmcache.mp.use_vmm_api=true), of which the server now keeps a
+# duplicate on ROCm.  Anything missing falls back to the staged path.
+#
+#   gds_backends/_iouring.py         io_uring on raw system calls
+#   gds_backends/iouring_dmabuf.py   the backend
+#   platform/kv_dmabuf.py            dma-bufs of mapped device memory, by address
+#   object_group_transfer/nvme_direct.py   the direct path
+#   the rest                         wiring: VMM import, slab context, dispatch,
+#                                    status report (nvme_direct counters)
+diff --git a/lmcache/v1/gpu_connector/gds_backends/_iouring.py b/lmcache/v1/gpu_connector/gds_backends/_iouring.py
+new file mode 100644
+index 00000000..4e2c7117
+--- /dev/null
++++ b/lmcache/v1/gpu_connector/gds_backends/_iouring.py
+@@ -0,0 +1,284 @@
++# SPDX-License-Identifier: Apache-2.0
++"""A minimal io_uring for dma-buf registered buffers, on raw system calls.
++
++Just what the ``iouring_dmabuf`` backend needs and no more: a ring whose
++fixed-buffer slots hold dma-bufs registered against one storage target, and a
++synchronous read or write of byte ranges of such a buffer. It is written
++against the system calls so that it needs neither liburing nor a compiled
++extension.
++
++The dma-buf registration and the vectored fixed-buffer opcodes on a dma-buf
++are not in every kernel; a kernel without them fails the registration with
++``EOPNOTSUPP`` or ``EINVAL``, or the vectored request with ``EOPNOTSUPP``.
++"""
++
++# Standard
++from typing import Sequence
++import ctypes
++import errno
++import mmap
++import os
++import struct
++import threading
++
++_libc = ctypes.CDLL(None, use_errno=True)
++_libc.syscall.restype = ctypes.c_long
++
++# The io_uring system calls have the same numbers on every architecture.
++_NR_IO_URING_SETUP = 425
++_NR_IO_URING_ENTER = 426
++_NR_IO_URING_REGISTER = 427
++
++_IORING_OFF_SQ_RING = 0
++_IORING_OFF_CQ_RING = 0x8000000
++_IORING_OFF_SQES = 0x10000000
++_IORING_ENTER_GETEVENTS = 1
++
++_IORING_REGISTER_BUFFERS2 = 15
++_IORING_REGISTER_BUFFERS_UPDATE = 16
++_IORING_RSRC_REGISTER_SPARSE = 1
++_IORING_RSRC_UPDATE_EXTENDED = 1 << 1
++_IO_REGBUF_TYPE_EMPTY = 0
++_IO_REGBUF_TYPE_DMABUF = 2
++
++_IORING_OP_READ_FIXED = 4
++_IORING_OP_WRITE_FIXED = 5
++_IORING_OP_READV_FIXED = 60
++_IORING_OP_WRITEV_FIXED = 61
++
++# struct io_uring_params: seven u32, three reserved u32, then the two offset
++# structs of eight u32 and one u64 each.
++_PARAMS = struct.Struct("=10I" + "8IQ" + "8IQ")
++# struct io_uring_sqe, the fields a fixed-buffer read or write uses.
++_SQE = struct.Struct("=BBHiQQIIQHHiQQ")
++_CQE = struct.Struct("=QiI")
++# struct io_uring_rsrc_register / io_uring_rsrc_update2 / io_uring_regbuf_desc.
++_RSRC_REGISTER = struct.Struct("=IIQQQ")
++_RSRC_UPDATE2 = struct.Struct("=IIQQII")
++_REGBUF_DESC = struct.Struct("=IIQQii6Q")
++_IOVEC = struct.Struct("=QQ")
++
++_ENTRIES = 4
++# The dma-buf series documents a spurious -EAGAIN; such a request is reissued.
++_EAGAIN_RETRIES = 8
++
++
++def _syscall(number: int, *args: object) -> int:
++    ret = _libc.syscall(ctypes.c_long(number), *args)
++    if ret < 0:
++        code = ctypes.get_errno()
++        raise OSError(code, os.strerror(code))
++    return ret
++
++
++class DmabufRing:
++    """An io_uring bound to one storage target, with dma-buf buffer slots.
++
++    Every transfer is synchronous. The ring is safe to share between threads;
++    transfers on one ring run one at a time.
++    """
++
++    def __init__(self, target_fd: int, nr_slots: int) -> None:
++        """Create the ring and an empty table of ``nr_slots`` buffer slots.
++
++        Args:
++            target_fd: Descriptor of the block device or file transfers go
++                to. The caller keeps it open for the life of the ring.
++            nr_slots: Number of buffers that can be registered at once.
++
++        Raises:
++            OSError: If the kernel refuses the ring or the buffer table.
++        """
++        self._target_fd = target_fd
++        self._nr_slots = nr_slots
++        self._lock = threading.Lock()
++
++        params = ctypes.create_string_buffer(_PARAMS.size)
++        self._fd = _syscall(_NR_IO_URING_SETUP, ctypes.c_uint(_ENTRIES), params)
++        try:
++            fields = _PARAMS.unpack_from(params)
++            sq_entries, cq_entries = fields[0], fields[1]
++            sq_off, cq_off = fields[10:19], fields[19:28]
++            self._sq_head_off, self._sq_tail_off, self._sq_mask_off = sq_off[0:3]
++            self._sq_array_off = sq_off[6]
++            self._cq_head_off, self._cq_tail_off, self._cq_mask_off = cq_off[0:3]
++            self._cq_cqes_off = cq_off[5]
++            self._sq = self._map(
++                self._sq_array_off + sq_entries * 4, _IORING_OFF_SQ_RING
++            )
++            self._cq = self._map(
++                self._cq_cqes_off + cq_entries * _CQE.size, _IORING_OFF_CQ_RING
++            )
++            self._sqes = self._map(sq_entries * _SQE.size, _IORING_OFF_SQES)
++            self._sq_mask = struct.unpack_from("=I", self._sq, self._sq_mask_off)[0]
++            self._cq_mask = struct.unpack_from("=I", self._cq, self._cq_mask_off)[0]
++
++            sparse = _RSRC_REGISTER.pack(nr_slots, _IORING_RSRC_REGISTER_SPARSE, 0, 0, 0)
++            _syscall(
++                _NR_IO_URING_REGISTER,
++                ctypes.c_int(self._fd),
++                ctypes.c_uint(_IORING_REGISTER_BUFFERS2),
++                ctypes.c_char_p(sparse),
++                ctypes.c_uint(len(sparse)),
++            )
++        except BaseException:
++            os.close(self._fd)
++            raise
++
++    def _map(self, size: int, offset: int) -> mmap.mmap:
++        return mmap.mmap(
++            self._fd,
++            size,
++            flags=mmap.MAP_SHARED | mmap.MAP_POPULATE,
++            prot=mmap.PROT_READ | mmap.PROT_WRITE,
++            offset=offset,
++        )
++
++    def close(self) -> None:
++        """Release the ring and with it every buffer registration."""
++        with self._lock:
++            if self._fd < 0:
++                return
++            for ring_map in (self._sq, self._cq, self._sqes):
++                ring_map.close()
++            os.close(self._fd)
++            self._fd = -1
++
++    def _update_slot(self, slot: int, regbuf_type: int, dmabuf_fd: int) -> None:
++        if not 0 <= slot < self._nr_slots:
++            raise ValueError(f"buffer slot {slot} out of range")
++        target_fd = self._target_fd if regbuf_type == _IO_REGBUF_TYPE_DMABUF else 0
++        desc = ctypes.create_string_buffer(
++            _REGBUF_DESC.pack(regbuf_type, 0, 0, 0, dmabuf_fd, target_fd, *([0] * 6))
++        )
++        update = _RSRC_UPDATE2.pack(
++            slot, _IORING_RSRC_UPDATE_EXTENDED, ctypes.addressof(desc), 0, 1, 0
++        )
++        with self._lock:
++            _syscall(
++                _NR_IO_URING_REGISTER,
++                ctypes.c_int(self._fd),
++                ctypes.c_uint(_IORING_REGISTER_BUFFERS_UPDATE),
++                ctypes.c_char_p(update),
++                ctypes.c_uint(len(update)),
++            )
++
++    def register_dmabuf(self, slot: int, dmabuf_fd: int) -> None:
++        """Register a dma-buf in ``slot`` against the ring's storage target.
++
++        Args:
++            slot: The buffer slot to fill.
++            dmabuf_fd: The dma-buf. The registration holds its own reference.
++
++        Raises:
++            OSError: ``EOPNOTSUPP`` or ``EINVAL`` from a kernel or a storage
++                target without dma-buf I/O; whatever the exporter or the
++                storage driver returns otherwise.
++        """
++        self._update_slot(slot, _IO_REGBUF_TYPE_DMABUF, dmabuf_fd)
++
++    def unregister(self, slot: int) -> None:
++        """Empty ``slot``, dropping the registration it held."""
++        self._update_slot(slot, _IO_REGBUF_TYPE_EMPTY, 0)
++
++    def transfer(
++        self,
++        slot: int,
++        is_write: bool,
++        ranges: Sequence[tuple[int, int]],
++        file_offset: int,
++    ) -> int:
++        """Move byte ranges of a registered dma-buf to or from the target.
++
++        The ranges' bytes, in order, are one contiguous extent of the target
++        starting at ``file_offset``. One range is a plain fixed-buffer read or
++        write; several are one vectored request, which the kernel turns into
++        storage commands that scatter or gather across the ranges.
++
++        Args:
++            slot: The slot the dma-buf is registered in.
++            is_write: True moves the dma-buf's bytes to the target.
++            ranges: ``(offset into the dma-buf, length)`` pairs.
++            file_offset: Offset of the extent in the target.
++
++        Returns:
++            The number of bytes moved.
++
++        Raises:
++            OSError: The request's error, with ``EOPNOTSUPP`` for a vectored
++                request on a kernel without vectored dma-buf I/O.
++        """
++        if not ranges:
++            return 0
++        if len(ranges) == 1:
++            opcode = _IORING_OP_WRITE_FIXED if is_write else _IORING_OP_READ_FIXED
++            addr, length = ranges[0]
++            keep = None
++        else:
++            opcode = _IORING_OP_WRITEV_FIXED if is_write else _IORING_OP_READV_FIXED
++            keep = ctypes.create_string_buffer(_IOVEC.size * len(ranges))
++            for index, (offset, size) in enumerate(ranges):
++                _IOVEC.pack_into(keep, index * _IOVEC.size, offset, size)
++            addr, length = ctypes.addressof(keep), len(ranges)
++        sqe = _SQE.pack(
++            opcode, 0, 0, self._target_fd, file_offset, addr, length, 0, 0, slot,
++            0, 0, 0, 0,
++        )  # fmt: skip
++
++        with self._lock:
++            for _ in range(_EAGAIN_RETRIES):
++                result = self._submit_and_wait(sqe)
++                if result != -errno.EAGAIN:
++                    break
++        del keep
++        if result < 0:
++            raise OSError(-result, os.strerror(-result))
++        return result
++
++    def _submit_and_wait(self, sqe: bytes) -> int:
++        """Queue one request, wait for it and return its result."""
++        tail = struct.unpack_from("=I", self._sq, self._sq_tail_off)[0]
++        index = tail & self._sq_mask
++        self._sqes[index * _SQE.size : (index + 1) * _SQE.size] = sqe
++        struct.pack_into("=I", self._sq, self._sq_array_off + index * 4, index)
++        struct.pack_into("=I", self._sq, self._sq_tail_off, (tail + 1) & 0xFFFFFFFF)
++
++        while True:
++            try:
++                _syscall(
++                    _NR_IO_URING_ENTER,
++                    ctypes.c_int(self._fd),
++                    ctypes.c_uint(1),
++                    ctypes.c_uint(1),
++                    ctypes.c_uint(_IORING_ENTER_GETEVENTS),
++                    None,
++                    ctypes.c_size_t(0),
++                )
++                break
++            except InterruptedError:
++                # The request is queued; wait for it without submitting again.
++                head = struct.unpack_from("=I", self._cq, self._cq_head_off)[0]
++                ready = struct.unpack_from("=I", self._cq, self._cq_tail_off)[0]
++                if head != ready:
++                    break
++                while True:
++                    try:
++                        _syscall(
++                            _NR_IO_URING_ENTER,
++                            ctypes.c_int(self._fd),
++                            ctypes.c_uint(0),
++                            ctypes.c_uint(1),
++                            ctypes.c_uint(_IORING_ENTER_GETEVENTS),
++                            None,
++                            ctypes.c_size_t(0),
++                        )
++                        break
++                    except InterruptedError:
++                        continue
++                break
++
++        head = struct.unpack_from("=I", self._cq, self._cq_head_off)[0]
++        offset = self._cq_cqes_off + (head & self._cq_mask) * _CQE.size
++        _, result, _ = _CQE.unpack_from(self._cq, offset)
++        struct.pack_into("=I", self._cq, self._cq_head_off, (head + 1) & 0xFFFFFFFF)
++        return result
+diff --git a/lmcache/v1/gpu_connector/gds_backends/iouring_dmabuf.py b/lmcache/v1/gpu_connector/gds_backends/iouring_dmabuf.py
+new file mode 100644
+index 00000000..7d379284
+--- /dev/null
++++ b/lmcache/v1/gpu_connector/gds_backends/iouring_dmabuf.py
+@@ -0,0 +1,431 @@
++# SPDX-License-Identifier: Apache-2.0
++"""io_uring dma-buf GDS backend: NVMe DMA into GPU memory through the kernel.
++
++Where hipFile and uGDS bring their own driver, this backend needs none. A
++registered GPU buffer is exported as a dma-buf and registered with io_uring
++as a fixed buffer against the slab; reads and writes are then ordinary
++``READ_FIXED``/``WRITE_FIXED`` requests and the NVMe driver points the
++command's data pointer at device memory. It needs a kernel with the io_uring
++dma-buf read/write series, and a slab on XFS or on a raw NVMe block device.
++
++Beyond the backend interface, a slab handle has
++:meth:`AsyncHandle.readv_dmabuf` and :meth:`AsyncHandle.writev_dmabuf`: one
++request that scatters a contiguous slab extent into, or gathers it from,
++several byte ranges of a dma-buf the caller names. That is what moves a chunk
++straight between the slab and the blocks of an engine's paged KV cache; see
++``lmcache.v1.multiprocess.object_group_transfer.nvme_direct``. It needs the
++vectored dma-buf kernel support on top of the series.
++
++Limits:
++
++- IO is synchronous. A call returns when the device has finished, after
++  waiting for the stream, which keeps stream order but gives up the overlap
++  the interface allows.
++- A transfer that is not a whole number of logical blocks moves its tail
++  through a host buffer.
++"""
++
++# Standard
++from collections import OrderedDict
++from typing import Hashable, Optional, Sequence
++import ctypes
++import fcntl
++import mmap
++import os
++import stat
++import struct
++import threading
++import weakref
++
++# Third Party
++import torch
++
++# First Party
++from lmcache.logging import init_logger
++from lmcache.v1.gpu_connector.gds_backends._file import (
++    FDGDSHandle,
++    FileGDSBackend,
++)
++from lmcache.v1.gpu_connector.gds_backends._iouring import DmabufRing
++from lmcache.v1.gpu_connector.gds_backends.base import Submission
++
++logger = init_logger(__name__)
++
++_HIP_SONAME = "libamdhip64.so"
++_HSA_SONAME = "libhsa-runtime64.so.1"
++
++# Fixed-buffer slots of one slab's ring: registered buffers in use at once.
++_RING_SLOTS = 64
++# ioctl(BLKSSZGET): logical block size of a block device.
++_BLKSSZGET = 0x1268
++_HIP_MEMCPY_HOST_TO_DEVICE = 1
++_HIP_MEMCPY_DEVICE_TO_HOST = 2
++_HSA_STATUS_SUCCESS = 0
++
++
++class _Region:
++    """One registered GPU buffer: its dma-buf and where it starts in it."""
++
++    __slots__ = ("fd", "offset", "nbytes")
++
++    def __init__(self, fd: int, offset: int, nbytes: int) -> None:
++        self.fd = fd
++        self.offset = offset
++        self.nbytes = nbytes
++
++
++class Backend(FileGDSBackend):
++    """Export registered GPU buffers as dma-bufs and drive IO with io_uring."""
++
++    name = "iouring_dmabuf"
++
++    def __init__(self) -> None:
++        super().__init__()
++        self._hip: Optional[ctypes.CDLL] = None
++        self._hsa: Optional[ctypes.CDLL] = None
++        self._lock = threading.Lock()
++        # Registered buffers by base pointer.
++        self._regions: dict[int, _Region] = {}
++        # Open slabs, to drop a buffer's slot when it is deregistered.
++        self._handles: "weakref.WeakSet[AsyncHandle]" = weakref.WeakSet()
++
++    def validate_environment(self) -> None:
++        if torch.version.hip is None:
++            raise ValueError("iouring_dmabuf requires a ROCm PyTorch build")
++
++    def open_slab(self, location: str, size: int, direct_io: bool) -> "AsyncHandle":
++        """Open a raw block device, or create a slab file in a directory.
++
++        A block device is used from its start, as uGDS uses its device; size
++        must fit it.  Anything else is a directory, handled as for hipFile.
++        """
++        if not direct_io:
++            logger.warning("iouring_dmabuf always uses O_DIRECT")
++        if os.path.exists(location) and stat.S_ISBLK(os.stat(location).st_mode):
++            fd = os.open(location, os.O_RDWR | os.O_DIRECT)
++            try:
++                capacity = os.lseek(fd, 0, os.SEEK_END)
++                if size > capacity:
++                    raise ValueError(
++                        f"GDS L1 slab size ({size} bytes) exceeds backing device "
++                        f"capacity ({capacity} bytes): {location}"
++                    )
++            except Exception:
++                os.close(fd)
++                raise
++            return self.open_handle(fd, location)
++        handle = super().open_slab(location, size, True)
++        assert isinstance(handle, AsyncHandle)
++        return handle
++
++    def open_handle(self, fd: int, path: str) -> "AsyncHandle":
++        try:
++            ring = self.register_handle(fd)
++        except Exception:
++            os.close(fd)
++            raise
++        handle = AsyncHandle(self, fd, ring, path)
++        with self._lock:
++            self._handles.add(handle)
++        return handle
++
++    def register_handle(self, fd: int) -> DmabufRing:
++        """Create the io_uring for a slab descriptor; returns the ring."""
++        return DmabufRing(fd, _RING_SLOTS)
++
++    def deregister_handle(self, handle: DmabufRing) -> None:
++        handle.close()
++
++    def register_buffer(self, buf: torch.Tensor) -> None:
++        """Export the buffer as a dma-buf; a slab's ring takes it on first use."""
++        if not buf.is_cuda:
++            raise ValueError("register_buffer: tensor must be on the GPU")
++        base = buf.data_ptr()
++        nbytes = buf.numel() * buf.element_size()
++        fd = ctypes.c_int(-1)
++        offset = ctypes.c_uint64(0)
++        status = self._hsa_library().hsa_amd_portable_export_dmabuf(
++            ctypes.c_void_p(base),
++            ctypes.c_size_t(nbytes),
++            ctypes.byref(fd),
++            ctypes.byref(offset),
++        )
++        if status != _HSA_STATUS_SUCCESS:
++            raise RuntimeError(
++                f"hsa_amd_portable_export_dmabuf failed with status 0x{status:x}"
++            )
++        with self._lock:
++            self._regions[base] = _Region(fd.value, offset.value, nbytes)
++
++    def deregister_buffer(self, buf: torch.Tensor) -> None:
++        base = buf.data_ptr()
++        with self._lock:
++            region = self._regions.pop(base, None)
++            handles = list(self._handles)
++        if region is None:
++            return
++        try:
++            for handle in handles:
++                handle.forget_dmabuf(base)
++        finally:
++            os.close(region.fd)
++
++    def register_stream(self, raw_stream: int) -> None:
++        """Nothing to prepare: every transfer waits for its stream itself."""
++        return None
++
++    def deregister_stream(self, raw_stream: int) -> None:
++        return None
++
++    # --- used by AsyncHandle ------------------------------------------
++
++    def region(self, base: int) -> _Region:
++        with self._lock:
++            region = self._regions.get(base)
++        if region is None:
++            raise ValueError(f"GDS buffer at 0x{base:x} is not registered")
++        return region
++
++    def synchronize_stream(self, raw_stream: int) -> None:
++        """Wait for the GPU work already queued on the stream."""
++        err = self.hip_library().hipStreamSynchronize(ctypes.c_void_p(raw_stream))
++        if err != 0:
++            raise RuntimeError(f"hipStreamSynchronize failed: {err}")
++
++    def hip_library(self) -> ctypes.CDLL:
++        if self._hip is None:
++            lib = ctypes.CDLL(_HIP_SONAME)
++            lib.hipStreamSynchronize.argtypes = [ctypes.c_void_p]
++            lib.hipStreamSynchronize.restype = ctypes.c_int
++            lib.hipMemcpy.argtypes = [
++                ctypes.c_void_p,
++                ctypes.c_void_p,
++                ctypes.c_size_t,
++                ctypes.c_int,
++            ]
++            lib.hipMemcpy.restype = ctypes.c_int
++            self._hip = lib
++        return self._hip
++
++    def _hsa_library(self) -> ctypes.CDLL:
++        if self._hsa is None:
++            lib = ctypes.CDLL(_HSA_SONAME)
++            lib.hsa_init.restype = ctypes.c_int
++            lib.hsa_amd_portable_export_dmabuf.argtypes = [
++                ctypes.c_void_p,
++                ctypes.c_size_t,
++                ctypes.POINTER(ctypes.c_int),
++                ctypes.POINTER(ctypes.c_uint64),
++            ]
++            lib.hsa_amd_portable_export_dmabuf.restype = ctypes.c_int
++            # The runtime is reference counted; HIP already holds it.
++            lib.hsa_init()
++            self._hsa = lib
++        return self._hsa
++
++
++class AsyncHandle(FDGDSHandle):
++    """An owning slab handle; IO completes before the call returns."""
++
++    _backend: Backend
++    _handle: DmabufRing
++
++    def __init__(
++        self, backend: Backend, fd: int, handle: DmabufRing, path: str
++    ) -> None:
++        super().__init__(backend, fd, handle, path)
++        self._lock = threading.Lock()
++        # dma-bufs this slab's ring holds: key -> slot, least recently used
++        # first. A key is a registered buffer's base pointer, or whatever a
++        # caller of readv_dmabuf/writev_dmabuf names its dma-buf by.
++        self._slots: "OrderedDict[Hashable, int]" = OrderedDict()
++        self._block_size = self._logical_block_size(fd)
++        # One block of page-aligned host memory for the tail of a transfer.
++        self._bounce = mmap.mmap(-1, max(self._block_size, mmap.PAGESIZE))
++
++    @staticmethod
++    def _logical_block_size(fd: int) -> int:
++        """Logical block size of the device, or of the file's filesystem."""
++        if stat.S_ISBLK(os.fstat(fd).st_mode):
++            raw = fcntl.ioctl(fd, _BLKSSZGET, struct.pack("i", 0))
++            return struct.unpack("i", raw)[0]
++        return os.fstatvfs(fd).f_bsize
++
++    @property
++    def block_size(self) -> int:
++        """Bytes a vectored transfer's total must be a multiple of."""
++        return self._block_size
++
++    def read_async(
++        self,
++        buf_base: int,
++        size: int,
++        file_offset: int,
++        buf_offset: int,
++        raw_stream: int,
++    ) -> Submission:
++        return self._rw(False, buf_base, size, file_offset, buf_offset, raw_stream)
++
++    def write_async(
++        self,
++        buf_base: int,
++        size: int,
++        file_offset: int,
++        buf_offset: int,
++        raw_stream: int,
++    ) -> Submission:
++        return self._rw(True, buf_base, size, file_offset, buf_offset, raw_stream)
++
++    def readv_dmabuf(
++        self,
++        key: Hashable,
++        dmabuf_fd: int,
++        ranges: Sequence[tuple[int, int]],
++        file_offset: int,
++        raw_stream: int,
++    ) -> int:
++        """Scatter one slab extent into several byte ranges of a dma-buf.
++
++        The dma-buf need not be a registered buffer: the slab's ring takes it
++        on first use and keeps it under ``key`` until :meth:`forget_dmabuf`,
++        or until its slot is needed for another.
++
++        Args:
++            key: The caller's name for the dma-buf; stable for its life.
++            dmabuf_fd: The dma-buf. Only read on first use of ``key``.
++            ranges: ``(offset into the dma-buf, size)`` pairs, in the order
++                their bytes lie in the slab. Their total must be a multiple
++                of :attr:`block_size`.
++            file_offset: Slab offset of the extent.
++            raw_stream: Stream whose queued work the transfer follows.
++
++        Returns:
++            The number of bytes moved.
++
++        Raises:
++            ValueError: If the total is not whole blocks.
++            OSError: If the kernel or the device fails the request;
++                ``EOPNOTSUPP`` without vectored dma-buf I/O.
++        """
++        return self._rwv_dmabuf(False, key, dmabuf_fd, ranges, file_offset, raw_stream)
++
++    def writev_dmabuf(
++        self,
++        key: Hashable,
++        dmabuf_fd: int,
++        ranges: Sequence[tuple[int, int]],
++        file_offset: int,
++        raw_stream: int,
++    ) -> int:
++        """Gather several byte ranges of a dma-buf into one slab extent.
++
++        The counterpart of :meth:`readv_dmabuf`, with the same arguments.
++        """
++        return self._rwv_dmabuf(True, key, dmabuf_fd, ranges, file_offset, raw_stream)
++
++    def forget_dmabuf(self, key: Hashable) -> None:
++        """Release the ring slot of a dma-buf that is going away."""
++        with self._lock:
++            slot = self._slots.pop(key, None)
++            if slot is not None and self._fd >= 0:
++                self._handle.unregister(slot)
++
++    def close(self) -> None:
++        if self._fd >= 0:
++            self._bounce.close()
++        super().close()
++
++    # --- internals ----------------------------------------------------
++
++    def _slot(self, key: Hashable, dmabuf_fd: int) -> int:
++        """The ring slot holding the dma-buf, registering it on first use."""
++        with self._lock:
++            slot = self._slots.get(key)
++            if slot is not None:
++                self._slots.move_to_end(key)
++                return slot
++            if len(self._slots) < _RING_SLOTS:
++                used = set(self._slots.values())
++                slot = next(i for i in range(_RING_SLOTS) if i not in used)
++            else:
++                # Every slot is taken: reuse the least recently used one.
++                _, slot = self._slots.popitem(last=False)
++                self._handle.unregister(slot)
++            self._handle.register_dmabuf(slot, dmabuf_fd)
++            self._slots[key] = slot
++            return slot
++
++    def _rw(
++        self,
++        is_write: bool,
++        buf_base: int,
++        size: int,
++        file_offset: int,
++        buf_offset: int,
++        raw_stream: int,
++    ) -> Submission:
++        sub = Submission(size=size, file_offset=file_offset, buf_offset=buf_offset)
++        region = self._backend.region(buf_base)
++        if buf_offset < 0 or buf_offset + size > region.nbytes:
++            raise ValueError("transfer runs outside the registered buffer")
++        slot = self._slot(buf_base, region.fd)
++        self._backend.synchronize_stream(raw_stream)
++
++        tail = size % self._block_size
++        whole = size - tail
++        done = 0
++        if whole:
++            done = self._handle.transfer(
++                slot, is_write, [(region.offset + buf_offset, whole)], file_offset
++            )
++        if tail and done == whole:
++            done += self._tail(
++                is_write, buf_base + buf_offset + whole, tail, file_offset + whole
++            )
++        sub.result.value = done
++        return sub
++
++    def _rwv_dmabuf(
++        self,
++        is_write: bool,
++        key: Hashable,
++        dmabuf_fd: int,
++        ranges: Sequence[tuple[int, int]],
++        file_offset: int,
++        raw_stream: int,
++    ) -> int:
++        total = sum(size for _, size in ranges)
++        if total % self._block_size:
++            raise ValueError(
++                f"a vectored transfer must be whole {self._block_size}-byte "
++                f"blocks, not {total} bytes"
++            )
++        slot = self._slot(key, dmabuf_fd)
++        self._backend.synchronize_stream(raw_stream)
++        return self._handle.transfer(slot, is_write, ranges, file_offset)
++
++    def _tail(self, is_write: bool, dev_ptr: int, size: int, file_offset: int) -> int:
++        """Move the last partial block through host memory.
++
++        A write stores the whole block, zero padded: slab allocations are
++        block aligned, so the padding lies inside the object's own space.
++        """
++        hip = self._backend.hip_library()
++        host = (ctypes.c_char * len(self._bounce)).from_buffer(self._bounce)
++        try:
++            block = memoryview(self._bounce)[: self._block_size]
++            if is_write:
++                ctypes.memset(host, 0, self._block_size)
++                err = hip.hipMemcpy(host, dev_ptr, size, _HIP_MEMCPY_DEVICE_TO_HOST)
++                if err != 0:
++                    raise RuntimeError(f"hipMemcpy failed: {err}")
++                os.pwritev(self._fd, [block], file_offset)
++            else:
++                os.preadv(self._fd, [block], file_offset)
++                err = hip.hipMemcpy(dev_ptr, host, size, _HIP_MEMCPY_HOST_TO_DEVICE)
++                if err != 0:
++                    raise RuntimeError(f"hipMemcpy failed: {err}")
++            block.release()
++        finally:
++            del host
++        return size
+diff --git a/lmcache/v1/gpu_connector/gds_context.py b/lmcache/v1/gpu_connector/gds_context.py
+index d6eab0f4..9d1dd81b 100644
+--- a/lmcache/v1/gpu_connector/gds_context.py
++++ b/lmcache/v1/gpu_connector/gds_context.py
+@@ -13,7 +13,7 @@ Construction fails if the requested GDS backend is unavailable.
+ 
+ # Standard
+ from dataclasses import dataclass, field
+-from typing import Optional
++from typing import Optional, Sequence
+ import bisect
+ import enum
+ import functools
+@@ -28,6 +28,7 @@ from lmcache.v1.distributed.config import GdsL1Config
+ from lmcache.v1.gpu_connector._gds_backends import create_backend
+ from lmcache.v1.gpu_connector.gds_backends.base import GDSBackend, GDSHandle, Submission
+ from lmcache.v1.memory_management import GDSMemoryObject
++from lmcache.v1.platform import kv_dmabuf
+ from lmcache.v1.platform import stream as platform_stream
+ 
+ logger = init_logger(__name__)
+@@ -214,6 +215,8 @@ class GDSContext:
+                 logger.warning("GDS driver cleanup failed: %s", cleanup_error)
+             raise
+         self._slab_path = self._slab_handle.path
++        if hasattr(self._slab_handle, "forget_dmabuf"):
++            kv_dmabuf.add_unregister_listener(self._forget_dmabuf)
+         logger.info(
+             "GDSContext: %s slab opened at %s (%.1f GiB)",
+             self._backend.name,
+@@ -352,8 +355,81 @@ class GDSContext:
+             )
+             pos += seg_len
+ 
++    def supports_dmabuf_vectors(self) -> bool:
++        """Whether the slab moves byte ranges of a caller's dma-buf.
++
++        True for a backend whose slab handle has ``readv_dmabuf`` and
++        ``writev_dmabuf`` (``iouring_dmabuf``); see
++        :meth:`transfer_dmabuf_vectors`.
++        """
++        return self.initialized and hasattr(self._slab_handle, "readv_dmabuf")
++
++    def slab_block_size(self) -> int:
++        """Bytes a vectored dma-buf transfer's total must be a multiple of."""
++        return int(getattr(self._slab_handle, "block_size", _GDS_ALIGNMENT))
++
++    def transfer_dmabuf_vectors(
++        self,
++        memory_obj: GDSMemoryObject,
++        dmabuf: kv_dmabuf.DeviceDmabuf,
++        ranges: Sequence[tuple[int, int]],
++        direction: SlabDirection,
++        device: torch.device,
++        *,
++        object_offset: int = 0,
++    ) -> int:
++        """Move part of an object between the slab and ranges of a dma-buf.
++
++        The ranges' bytes, in order, are the object's bytes from
++        ``object_offset`` on. Unlike :meth:`transfer_async` the device memory
++        need not be a registered staging buffer, and the transfer is done
++        when this returns; it first waits for the work queued on ``device``'s
++        current stream.
++
++        Args:
++            memory_obj: The slab object.
++            dmabuf: A dma-buf of the device memory to move.
++            ranges: ``(offset into the dma-buf, size)`` pairs whose total is
++                a multiple of :meth:`slab_block_size`.
++            direction: READ fills the ranges, WRITE fills the object.
++            device: Device whose current stream orders the transfer.
++            object_offset: Offset in the object of the first range's bytes.
++
++        Returns:
++            The number of bytes moved.
++
++        Raises:
++            RuntimeError: If the slab is closed or has no vectored IO.
++            ValueError: If the total is not whole slab blocks.
++            OSError: If the kernel or the device fails the request.
++        """
++        handle = self._slab_handle
++        if handle is None or not hasattr(handle, "readv_dmabuf"):
++            raise RuntimeError("the GDS slab has no vectored dma-buf IO")
++        stream = platform_stream.current_stream(device)
++        raw_stream = platform_stream.stream_handle(device, stream)
++        slab_op = (
++            handle.readv_dmabuf
++            if direction is SlabDirection.READ
++            else handle.writev_dmabuf
++        )
++        return slab_op(
++            dmabuf.key,
++            dmabuf.fd,
++            ranges,
++            memory_obj.slab_offset + object_offset,
++            raw_stream,
++        )
++
++    def _forget_dmabuf(self, key: int) -> None:
++        """Let go of a dma-buf whose device memory is going away."""
++        handle = self._slab_handle
++        if handle is not None and hasattr(handle, "forget_dmabuf"):
++            handle.forget_dmabuf(key)
++
+     def close(self) -> None:
+         """Sync the stream, deregister GDS state, and close the slab handle."""
++        kv_dmabuf.remove_unregister_listener(self._forget_dmabuf)
+         devices = {str(buffer.device): buffer.device for buffer in self._buffers}
+         for device in devices.values():
+             platform_stream.synchronize_device(device)
+diff --git a/lmcache/v1/multiprocess/modules/lmcache_driven_transfer.py b/lmcache/v1/multiprocess/modules/lmcache_driven_transfer.py
+index e4ffcb42..3cae3256 100644
+--- a/lmcache/v1/multiprocess/modules/lmcache_driven_transfer.py
++++ b/lmcache/v1/multiprocess/modules/lmcache_driven_transfer.py
+@@ -44,8 +44,10 @@ from lmcache.v1.multiprocess.native_completion import (
+ )
+ from lmcache.v1.multiprocess.object_group_transfer import (
+     downsample_and_stage_block_ids,
++    forget_cache_context,
+     get_unfull_chunk_layout_desc,
+     get_unfull_chunk_staging_buffer,
++    nvme_direct_stats,
+     split_unfull_chunk_block_ids,
+     transfer_unfull_chunk,
+     trim_and_stage_unfull_chunk_block_ids,
+@@ -470,6 +472,7 @@ class LMCacheDrivenTransferModule(DiscoverableModule, InstanceLivenessTarget):
+         if not entries:
+             return
+         for entry in entries:
++            forget_cache_context(entry.cache_context)
+             entry.cache_context.close()
+             self._ctx.layout_desc_registry.unregister(
+                 entry.model_name, entry.world_size
+@@ -509,6 +512,7 @@ class LMCacheDrivenTransferModule(DiscoverableModule, InstanceLivenessTarget):
+         }
+         if self._host_event_waiter is not None:
+             status["rocm_host_event_wait"] = self._host_event_waiter.stats()
++        status["nvme_direct"] = nvme_direct_stats()
+         return status
+ 
+     def close(self) -> None:
+diff --git a/lmcache/v1/multiprocess/object_group_transfer/__init__.py b/lmcache/v1/multiprocess/object_group_transfer/__init__.py
+index 95772358..10e07a14 100644
+--- a/lmcache/v1/multiprocess/object_group_transfer/__init__.py
++++ b/lmcache/v1/multiprocess/object_group_transfer/__init__.py
+@@ -14,6 +14,10 @@ from lmcache.v1.multiprocess.object_group_transfer.direct_copy import (
+ from lmcache.v1.multiprocess.object_group_transfer.dispatch import (
+     transfer_kv_per_object_group,
+ )
++from lmcache.v1.multiprocess.object_group_transfer.nvme_direct import (
++    forget_cache_context,
++    nvme_direct_stats,
++)
+ from lmcache.v1.multiprocess.object_group_transfer.planning import (
+     batched_iteration_with_skip,
+     downsample_and_stage_block_ids,
+@@ -31,9 +35,11 @@ __all__ = [
+     "batched_iteration_with_skip",
+     "direct_transfer_supported",
+     "downsample_and_stage_block_ids",
++    "forget_cache_context",
+     "get_unfull_chunk_layout_desc",
+     "get_unfull_chunk_staging_buffer",
+     "has_unfull_chunk_lead_block",
++    "nvme_direct_stats",
+     "run_direct_transfer",
+     "split_unfull_chunk_block_ids",
+     "transfer_kv_per_object_group",
+diff --git a/lmcache/v1/multiprocess/object_group_transfer/dispatch.py b/lmcache/v1/multiprocess/object_group_transfer/dispatch.py
+index c5477eae..93817137 100644
+--- a/lmcache/v1/multiprocess/object_group_transfer/dispatch.py
++++ b/lmcache/v1/multiprocess/object_group_transfer/dispatch.py
+@@ -19,6 +19,10 @@ from lmcache.v1.multiprocess.object_group_transfer.engines import (
+     TransferEngine,
+     split_into_runs,
+ )
++from lmcache.v1.multiprocess.object_group_transfer.nvme_direct import (
++    nvme_direct_supported,
++    run_nvme_direct_transfer,
++)
+ from lmcache.v1.multiprocess.object_group_transfer.staged import (
+     native_plan_available,
+     run_object_group_transfer_plan,
+@@ -44,7 +48,9 @@ def transfer_kv_per_object_group(
+     selects. Runs are issued in chunk order on the context's stream.
+ 
+     Host-memory runs take the direct copy if usable, else the native plan if
+-    the extension has it; every other run is staged one batch at a time.
++    the extension has it. Slab-backed runs take the NVMe direct path if
++    usable. Every other run, and any chunk the NVMe direct path leaves, is
++    staged one batch at a time.
+ 
+     Args:
+         cache_context: Cache context of the KV cache.
+@@ -98,14 +104,28 @@ def transfer_kv_per_object_group(
+                 chunk_range=chunk_range,
+             )
+         else:
+-            run_staged_loop(
+-                cache_context,
+-                block_ids_gpu,
+-                memory_objs,
+-                object_group_id,
+-                batch_size,
+-                skip_first_n_tokens,
+-                direction,
+-                engine=engine,
+-                chunk_range=chunk_range,
+-            )
++            staged_ranges = [chunk_range]
++            if engine is TransferEngine.NVME_DMA and nvme_direct_supported(
++                cache_context, object_group_id, memory_objs[start:end], block_ids_host
++            ):
++                staged_ranges = run_nvme_direct_transfer(
++                    cache_context,
++                    block_ids_host,
++                    memory_objs,
++                    object_group_id,
++                    skip_first_n_tokens,
++                    direction,
++                    chunk_range=chunk_range,
++                )
++            for staged_range in staged_ranges:
++                run_staged_loop(
++                    cache_context,
++                    block_ids_gpu,
++                    memory_objs,
++                    object_group_id,
++                    batch_size,
++                    skip_first_n_tokens,
++                    direction,
++                    engine=engine,
++                    chunk_range=staged_range,
++                )
+diff --git a/lmcache/v1/multiprocess/object_group_transfer/nvme_direct.py b/lmcache/v1/multiprocess/object_group_transfer/nvme_direct.py
+new file mode 100644
+index 00000000..4cc38bb2
+--- /dev/null
++++ b/lmcache/v1/multiprocess/object_group_transfer/nvme_direct.py
+@@ -0,0 +1,547 @@
++# SPDX-License-Identifier: Apache-2.0
++"""NVMe direct path: each chunk moves straight between its slab object and
++the paged KV buffers, as storage commands whose scatter-gather lists name the
++KV blocks. No staging buffer and no block transfer kernel.
++
++The NVMe counterpart of :mod:`.direct_copy`. Where that hands the copy engine
++one host/device pair per block, this hands the slab one vectored request per
++chunk: the byte ranges of the chunk's blocks inside a dma-buf of the engine's
++KV memory, in the order their bytes lie in the object. The kernel turns the
++request into NVMe commands with one SGL data descriptor per range, and the
++drive reads or writes the engine's device memory itself.
++
++It needs three things, and falls back to the staged path without any of them:
++
++- a slab backend with vectored dma-buf IO (``iouring_dmabuf``), on a kernel
++  that has it;
++- a dma-buf of the KV memory, which is the fd the engine exports when its
++  KV cache is registered through the VMM API (``lmcache.mp.use_vmm_api``; see
++  :mod:`lmcache.v1.platform.kv_dmabuf`);
++- a KV layout whose paged block is one contiguous run per layer, the same
++  layouts the direct copy path takes.
++
++Opt in with ``LMCACHE_NVME_DIRECT_KV=1``.
++"""
++
++# Standard
++from dataclasses import dataclass
++from typing import Sequence
++import os
++import threading
++
++# First Party
++from lmcache.logging import init_logger
++from lmcache.v1.gpu_connector.gds_context import (
++    GDSContext,
++    SlabDirection,
++    get_l1_gds_context,
++)
++from lmcache.v1.memory_management import GDSMemoryObject, MemoryObj
++from lmcache.v1.platform import kv_dmabuf
++from lmcache.v1.platform.base.cache_context import BaseCacheContext
++import lmcache.lmcache_native as lmcache_native
++
++logger = init_logger(__name__)
++
++_ENABLE_ENV = "LMCACHE_NVME_DIRECT_KV"
++# Ranges in one vectored request. A request is cut where its bytes are whole
++# slab blocks, so this is a target and not a bound; the kernel takes 1024.
++_RANGES_PER_REQUEST = 512
++_MAX_RANGES_PER_REQUEST = 1024
++
++_lock = threading.Lock()
++_stats = {
++    "transfers": 0,
++    "chunks": 0,
++    "bytes": 0,
++    "requests": 0,
++    "ranges": 0,
++    "staged_chunks": 0,
++}
++# Set when the kernel or the device refuses a vectored transfer; the path is
++# then off for the life of the process.
++_disabled_reason: str | None = None
++# Rejections already logged, so a model that never qualifies logs once.
++_logged_rejections: set[str] = set()
++# Geometry of an object group, per cache context: (id(context), group).
++_plans: dict[tuple[int, int], "_GroupPlan | None"] = {}
++
++
++def nvme_direct_enabled() -> bool:
++    """Whether the path is opted into and has not been switched off."""
++    if _disabled_reason is not None:
++        return False
++    return os.environ.get(_ENABLE_ENV, "").lower() in ("1", "true", "yes", "on")
++
++
++def nvme_direct_stats() -> dict:
++    """Counters of the path since the process started, for status reports."""
++    with _lock:
++        stats: dict = dict(_stats)
++    stats["enabled"] = nvme_direct_enabled()
++    stats["disabled_reason"] = _disabled_reason
++    return stats
++
++
++@dataclass(frozen=True)
++class _KernelGroupPlan:
++    """How one kernel group's blocks are addressed, on both sides.
++
++    A paged block is at ``bases[kv * nl + layer] + block_id * block_stride``
++    and its bytes in the object at ``object_offset + (kv * nl + layer) *
++    layer_bytes + slot * block_bytes``, for ``block_bytes`` bytes.
++    """
++
++    kernel_group_id: int
++    bases: tuple[int, ...]
++    dmabufs: tuple[kv_dmabuf.DeviceDmabuf, ...]
++    block_stride: int
++    block_bytes: int
++    object_offset: int
++    layer_bytes: int
++    blocks_per_chunk: int
++    num_blocks: int
++
++
++@dataclass(frozen=True)
++class _GroupPlan:
++    kernel_groups: tuple[_KernelGroupPlan, ...]
++    object_bytes: int
++
++
++def _block_addressing(
++    engine_kv_format: "lmcache_native.EngineKVFormat", shape_desc: object
++) -> tuple[str, int, int, int, int] | None:
++    """Byte addressing of one paged block, or None for a layout whose block
++    is not one contiguous run.
++
++    Mirrors ``resolve_block_addressing`` of the direct copy path
++    (``csrc/cuda/mp_mem_kernels.cu``): every eligible format is affine in
++    (kv plane, layer, block).
++
++    Returns:
++        ``(base kind, kv_stride, layer_stride, block_stride, block_bytes)``
++        with base kind ``single``, ``layer`` or ``plane_layer``.
++    """
++    sd = shape_desc
++    elem = int(sd.element_size)  # type: ignore[attr-defined]
++    nh, nl = int(sd.nh), int(sd.nl)  # type: ignore[attr-defined]
++    nb, kv = int(sd.nb), int(sd.kv_size)  # type: ignore[attr-defined]
++    tight = int(sd.bs) * nh * int(sd.hs) * elem  # type: ignore[attr-defined]
++    stride_elems = int(getattr(sd, "block_stride_elems", 0) or 0)
++    blk = stride_elems * elem if stride_elems > 0 else tight
++    name = engine_kv_format.name
++    # An HND block [nh, bs, hs] with nh == 1 holds the same bytes as the NHD
++    # block [bs, nh, hs].
++    single_head_only = {
++        "NB_NL_TWO_NH_BS_HS": "NB_NL_TWO_BS_NH_HS",
++        "NL_X_TWO_NB_NH_BS_HS": "NL_X_TWO_NB_BS_NH_HS",
++        "NL_X_NB_TWO_NH_BS_HS": "NL_X_NB_TWO_BS_NH_HS",
++        "NL_X_NB_NH_BS_CS": "NL_X_NB_BS_NH_CS",
++    }
++    if name in single_head_only:
++        if nh != 1:
++            return None
++        name = single_head_only[name]
++    if name == "NB_NL_TWO_BS_NH_HS":
++        return ("single", blk, kv * blk, kv * blk * nl, tight)
++    if name == "NL_X_TWO_NB_BS_NH_HS":
++        return ("layer", nb * blk, 0, blk, tight)
++    if name == "NL_X_NB_TWO_BS_NH_HS":
++        return ("layer", blk, 0, kv * blk, tight)
++    if name in (
++        "NL_X_NB_BS_HS",
++        "NL_X_NBBS_ONE_HS",
++        "NL_X_NB_BS_NH_TWO_HS",
++        "NL_X_NB_BS_NH_CS",
++        "NL_X_NB_BS_NH_HS",
++    ):
++        return ("layer", 0, 0, blk, tight)
++    if name in ("TWO_X_NL_X_NBBS_NH_HS", "TWO_X_NL_X_NB_BS_NH_HS"):
++        return ("plane_layer", 0, 0, blk, tight)
++    return None
++
++
++def _reject(reason: str) -> None:
++    if reason not in _logged_rejections:
++        _logged_rejections.add(reason)
++        logger.info("NVMe direct path not used: %s; using the staged path", reason)
++
++
++def _build_plan(
++    cache_context: BaseCacheContext, object_group_id: int
++) -> _GroupPlan | None:
++    """Resolve an object group's geometry and the dma-bufs behind it."""
++    kv_groups_manager = cache_context.kv_layer_groups_manager
++    if not kv_groups_manager.get_attn_desc().is_full_attention(object_group_id):
++        _reject(f"object group {object_group_id} uses a sliding window")
++        return None
++    object_group = kv_groups_manager.object_groups[object_group_id]
++    chunk_tokens = cache_context.lmcache_tokens_per_chunk
++
++    plans: list[_KernelGroupPlan] = []
++    object_bytes = 0
++    for kernel_group_id in object_group.kernel_group_indices:
++        shape_desc = cache_context.get_shape_desc(kernel_group_id)
++        engine_kv_format = cache_context.get_engine_kv_format(kernel_group_id)
++        addressing = _block_addressing(engine_kv_format, shape_desc)
++        if addressing is None:
++            _reject(
++                f"layout {engine_kv_format.name} with {shape_desc.nh} heads in "
++                f"kernel group {kernel_group_id} has no contiguous paged block"
++            )
++            return None
++        base_kind, kv_stride, layer_stride, block_stride, block_bytes = addressing
++        slots_per_chunk = cache_context.get_slots_per_chunk_in_sw(kernel_group_id)
++        blocks_per_chunk = cache_context.calculate_num_blocks(
++            chunk_tokens, kernel_group_id
++        )
++        if slots_per_chunk != blocks_per_chunk * shape_desc.bs:
++            _reject(f"kernel group {kernel_group_id} keeps part of each chunk")
++            return None
++
++        pointers = cache_context.get_kernel_group_kv_pointer_list(kernel_group_id)
++        kv, nl, nb = shape_desc.kv_size, shape_desc.nl, shape_desc.nb
++        # Bytes one (kv plane, layer) reaches from its base.
++        reach = (nb - 1) * block_stride + block_bytes
++        bases: list[int] = []
++        dmabufs: list[kv_dmabuf.DeviceDmabuf] = []
++        for plane in range(kv):
++            for layer in range(nl):
++                if base_kind == "single":
++                    pointer = pointers[0]
++                elif base_kind == "plane_layer":
++                    pointer = pointers[plane * nl + layer]
++                else:
++                    pointer = pointers[layer]
++                base = pointer + plane * kv_stride + layer * layer_stride
++                dmabuf = kv_dmabuf.resolve(base, reach)
++                if dmabuf is None:
++                    _reject(
++                        f"no dma-buf for the KV memory of kernel group "
++                        f"{kernel_group_id} at 0x{base:x} (the engine has to "
++                        "register its KV cache through the VMM API)"
++                    )
++                    return None
++                bases.append(base)
++                dmabufs.append(dmabuf)
++
++        layer_bytes = (
++            slots_per_chunk * shape_desc.nh * shape_desc.hs * shape_desc.element_size
++        )
++        object_offset = cache_context.get_kernel_group_offset_in_object(
++            object_group_id, kernel_group_id
++        )
++        plans.append(
++            _KernelGroupPlan(
++                kernel_group_id=kernel_group_id,
++                bases=tuple(bases),
++                dmabufs=tuple(dmabufs),
++                block_stride=block_stride,
++                block_bytes=block_bytes,
++                object_offset=object_offset,
++                layer_bytes=layer_bytes,
++                blocks_per_chunk=blocks_per_chunk,
++                num_blocks=nb,
++            )
++        )
++        object_bytes = max(object_bytes, object_offset + kv * nl * layer_bytes)
++    return _GroupPlan(tuple(plans), object_bytes)
++
++
++def _get_plan(
++    cache_context: BaseCacheContext, object_group_id: int
++) -> _GroupPlan | None:
++    key = (id(cache_context), object_group_id)
++    with _lock:
++        if key in _plans:
++            plan = _plans[key]
++            # A plan is only as good as its dma-bufs: a remapped KV cache
++            # registers new ones under new keys.
++            if plan is None or all(
++                kv_dmabuf.resolve(d.base, d.size) is d
++                for group in plan.kernel_groups
++                for d in group.dmabufs
++            ):
++                return plan
++    plan = _build_plan(cache_context, object_group_id)
++    with _lock:
++        _plans[key] = plan
++    return plan
++
++
++def forget_cache_context(cache_context: BaseCacheContext) -> None:
++    """Drop the plans held for a KV cache that is being released.
++
++    Args:
++        cache_context: The cache context about to be closed.
++    """
++    with _lock:
++        for key in [key for key in _plans if key[0] == id(cache_context)]:
++            del _plans[key]
++
++
++def _slab_context(memory_objs: Sequence[MemoryObj | None]) -> GDSContext | None:
++    """The one slab every object lives in, if it does vectored dma-buf IO."""
++    owners = {
++        memory_obj.get_l1_manager()
++        for memory_obj in memory_objs
++        if memory_obj is not None
++    }
++    if len(owners) != 1:
++        return None
++    context = get_l1_gds_context(owners.pop())
++    return context if context.supports_dmabuf_vectors() else None
++
++
++def nvme_direct_supported(
++    cache_context: BaseCacheContext,
++    object_group_id: int,
++    memory_objs: Sequence[MemoryObj | None],
++    block_ids_host: Sequence[Sequence[int]],
++) -> bool:
++    """Whether a run of slab-backed chunks can take the NVMe direct path.
++
++    Args:
++        cache_context: The cache context of the registered KV cache.
++        object_group_id: Index of the object group being transferred.
++        memory_objs: The run's objects (None entries allowed).
++        block_ids_host: Host block ids, indexed by kernel group; empty when
++            the caller only has device tensors.
++
++    Returns:
++        True when :func:`run_nvme_direct_transfer` can serve the run.
++    """
++    if not nvme_direct_enabled() or not block_ids_host:
++        return False
++    if not all(
++        memory_obj is None or isinstance(memory_obj, GDSMemoryObject)
++        for memory_obj in memory_objs
++    ):
++        return False
++    slab = _slab_context(memory_objs)
++    if slab is None:
++        _reject("the slab backend has no vectored dma-buf IO")
++        return False
++    plan = _get_plan(cache_context, object_group_id)
++    if plan is None:
++        return False
++    if plan.object_bytes % slab.slab_block_size():
++        _reject(
++            f"a chunk of object group {object_group_id} is {plan.object_bytes} "
++            f"bytes, not whole {slab.slab_block_size()}-byte slab blocks"
++        )
++        return False
++    return True
++
++
++def _chunk_requests(
++    plan: _GroupPlan,
++    block_ids_host: Sequence[Sequence[int]],
++    chunk_idx: int,
++    block_size: int,
++) -> list[tuple[kv_dmabuf.DeviceDmabuf, int, list[tuple[int, int]]]] | None:
++    """Plan one chunk as vectored requests.
++
++    Returns:
++        ``(dma-buf, offset in the object, [(offset in the dma-buf, size)])``
++        per request, in object order, or None if the chunk cannot be cut into
++        requests of whole slab blocks.
++
++    Raises:
++        ValueError: If a block id is out of range for its kernel group.
++    """
++    # (object offset, dma-buf, offset in it, size), in object order.
++    pieces: list[tuple[int, kv_dmabuf.DeviceDmabuf, int, int]] = []
++    for group in plan.kernel_groups:
++        first = chunk_idx * group.blocks_per_chunk
++        block_ids = block_ids_host[group.kernel_group_id][
++            first : first + group.blocks_per_chunk
++        ]
++        if len(block_ids) != group.blocks_per_chunk:
++            raise ValueError(
++                f"chunk {chunk_idx} needs {group.blocks_per_chunk} block ids of "
++                f"kernel group {group.kernel_group_id}, got {len(block_ids)}"
++            )
++        for region, (base, dmabuf) in enumerate(zip(group.bases, group.dmabufs)):
++            object_offset = group.object_offset + region * group.layer_bytes
++            for slot, block_id in enumerate(block_ids):
++                if not 0 <= block_id < group.num_blocks:
++                    raise ValueError(
++                        f"block id {block_id} out of range [0, {group.num_blocks}) "
++                        f"for kernel group {group.kernel_group_id}"
++                    )
++                pieces.append(
++                    (
++                        object_offset + slot * group.block_bytes,
++                        dmabuf,
++                        dmabuf.offset_of(base + block_id * group.block_stride),
++                        group.block_bytes,
++                    )
++                )
++    pieces.sort(key=lambda piece: piece[0])
++
++    requests: list[tuple[kv_dmabuf.DeviceDmabuf, int, list[tuple[int, int]]]] = []
++    current: list[tuple[int, int]] = []
++    start = end = 0
++    owner: kv_dmabuf.DeviceDmabuf | None = None
++
++    def close_request() -> bool:
++        if (end - start) % block_size:
++            return False
++        assert owner is not None
++        requests.append((owner, start, current.copy()))
++        current.clear()
++        return True
++
++    for object_offset, dmabuf, dmabuf_offset, size in pieces:
++        contiguous = owner is dmabuf and object_offset == end
++        if current and (
++            not contiguous
++            or (
++                len(current) >= _RANGES_PER_REQUEST and (end - start) % block_size == 0
++            )
++        ):
++            if not close_request():
++                return None
++        if not current:
++            owner, start, end = dmabuf, object_offset, object_offset
++        last = current[-1] if current else None
++        if last is not None and last[0] + last[1] == dmabuf_offset:
++            # Adjacent in the dma-buf as well as in the object: one range.
++            current[-1] = (last[0], last[1] + size)
++        else:
++            if len(current) >= _MAX_RANGES_PER_REQUEST:
++                return None
++            current.append((dmabuf_offset, size))
++        end += size
++    if current and not close_request():
++        return None
++    return requests
++
++
++def run_nvme_direct_transfer(
++    cache_context: BaseCacheContext,
++    block_ids_host: Sequence[Sequence[int]],
++    memory_objs: Sequence[MemoryObj | None],
++    object_group_id: int,
++    skip_first_n_tokens: int,
++    direction: "lmcache_native.TransferDirection",
++    *,
++    chunk_range: tuple[int, int],
++) -> list[tuple[int, int]]:
++    """Move a run of chunks between the slab and the paged KV buffers.
++
++    Each chunk is read or written where it lies: retrieve reads the object's
++    slab extent into the chunk's blocks, store writes the blocks to it. The
++    transfers are done when this returns; each one first waits for the work
++    already queued on the context's stream.
++
++    A chunk the path cannot take is left for the caller to stage: one that
++    ``skip_first_n_tokens`` cuts into, and every remaining chunk once the
++    kernel or the device has refused a transfer.
++
++    The caller must have checked :func:`nvme_direct_supported`.
++
++    Args:
++        cache_context: The cache context of the registered KV cache.
++        block_ids_host: Host block ids, indexed by kernel group.
++        memory_objs: One object per chunk of the whole transfer. None entries
++            are only valid for D2H (the chunk is skipped); H2D raises.
++        object_group_id: Index of the object group.
++        skip_first_n_tokens: Leading tokens not written on retrieve.
++        direction: H2D (retrieve) or D2H (store).
++        chunk_range: ``[start, end)`` chunks of the run.
++
++    Returns:
++        ``[start, end)`` chunk ranges left for the staged path, in order.
++
++    Raises:
++        ValueError: If a None entry is found on retrieve, or a block id is
++            out of range.
++    """
++    global _disabled_reason
++    is_h2d = direction == lmcache_native.TransferDirection.H2D
++    slab_direction = SlabDirection.READ if is_h2d else SlabDirection.WRITE
++    chunk_tokens = cache_context.lmcache_tokens_per_chunk
++    plan = _get_plan(cache_context, object_group_id)
++    slab = _slab_context(memory_objs[chunk_range[0] : chunk_range[1]])
++
++    staged: list[tuple[int, int]] = []
++
++    def leave_for_staged(chunk_idx: int) -> None:
++        if staged and staged[-1][1] == chunk_idx:
++            staged[-1] = (staged[-1][0], chunk_idx + 1)
++        else:
++            staged.append((chunk_idx, chunk_idx + 1))
++
++    chunks = total_bytes = total_requests = total_ranges = 0
++    for chunk_idx in range(*chunk_range):
++        memory_obj = memory_objs[chunk_idx]
++        if memory_obj is None:
++            if is_h2d:
++                raise ValueError(
++                    f"MemoryObj is None for chunk {chunk_idx}, cannot perform H2D copy"
++                )
++            continue
++        chunk_start_token = chunk_idx * chunk_tokens
++        if skip_first_n_tokens >= chunk_start_token + chunk_tokens:
++            continue
++        if (
++            plan is None
++            or slab is None
++            or _disabled_reason is not None
++            or skip_first_n_tokens > chunk_start_token
++        ):
++            leave_for_staged(chunk_idx)
++            continue
++        requests = _chunk_requests(
++            plan, block_ids_host, chunk_idx, slab.slab_block_size()
++        )
++        if requests is None:
++            _reject("a chunk does not cut into requests of whole slab blocks")
++            leave_for_staged(chunk_idx)
++            continue
++        try:
++            for dmabuf, object_offset, ranges in requests:
++                slab.transfer_dmabuf_vectors(
++                    memory_obj,  # type: ignore[arg-type]
++                    dmabuf,
++                    ranges,
++                    slab_direction,
++                    cache_context.device,
++                    object_offset=object_offset,
++                )
++                total_bytes += sum(size for _, size in ranges)
++                total_ranges += len(ranges)
++            total_requests += len(requests)
++            chunks += 1
++        except OSError as error:
++            # The kernel or the device does not do this. A partly moved chunk
++            # is moved again, whole, by the staged path.
++            _disabled_reason = f"{type(error).__name__}: {error}"
++            logger.warning(
++                "NVMe direct transfer failed (%s); the path is off and chunks "
++                "use the staged path from here on",
++                _disabled_reason,
++            )
++            leave_for_staged(chunk_idx)
++
++    with _lock:
++        if chunks:
++            _stats["transfers"] += 1
++            _stats["chunks"] += chunks
++            _stats["bytes"] += total_bytes
++            _stats["requests"] += total_requests
++            _stats["ranges"] += total_ranges
++        _stats["staged_chunks"] += sum(end - start for start, end in staged)
++    if chunks:
++        logger.debug(
++            "NVMe direct %s: %d chunks, %d bytes, %d requests, %d ranges",
++            "retrieve" if is_h2d else "store",
++            chunks,
++            total_bytes,
++            total_requests,
++            total_ranges,
++        )
++    return staged
+diff --git a/lmcache/v1/platform/devices/cuda/ipc_wrapper.py b/lmcache/v1/platform/devices/cuda/ipc_wrapper.py
+index 83fcb7d3..5a01f23f 100644
+--- a/lmcache/v1/platform/devices/cuda/ipc_wrapper.py
++++ b/lmcache/v1/platform/devices/cuda/ipc_wrapper.py
+@@ -44,6 +44,7 @@ from lmcache.v1.platform.base.ipc_wire import (
+     VmmCudaIPCData,
+     WireIPCData,
+ )
++from lmcache.v1.platform import kv_dmabuf
+ from lmcache.v1.platform.base.ipc_wrapper import DeviceIPCWrapper, resolve_fd
+ from lmcache.v1.platform.devices.cuda.utils import (
+     _bind_primary_context,
+@@ -453,6 +454,12 @@ class VmmCudaIPCWrapper(DeviceIPCWrapper):
+     #: :attr:`~lmcache.v1.platform.devices.cuda.CudaDeviceSpec.ipc_wrapper_cls`
+     #: when the ``use_vmm_api`` switch is on.
+     device_type: ClassVar[str] = "cuda"
++    #: Whether the POSIX fd this runtime exports is a dma-buf. Where it is,
++    #: the importer keeps a duplicate registered for the range it maps
++    #: (:mod:`lmcache.v1.platform.kv_dmabuf`), so that a storage device can be
++    #: pointed at the engine's memory directly.
++    _fd_is_dmabuf = False
++
+     #: Wire descriptor type; a subclass for another runtime brings its own tag.
+     _wire_cls: ClassVar[type[VmmCudaIPCData]] = VmmCudaIPCData
+ 
+@@ -700,6 +707,9 @@ class VmmCudaIPCWrapper(DeviceIPCWrapper):
+                 return
+             del _MAPPED_VMM_ALLOCATIONS[self._export_id]
+             base_ptr, alloc_handle = entry.base_ptr, entry.alloc_handle
++            # Before the range is unmapped: a storage ring must drop the
++            # dma-buf while the memory it names is still the engine's.
++            kv_dmabuf.unregister(base_ptr)
+             driver = self._driver()
+             for what, result in (
+                 ("cuMemUnmap", driver.cuMemUnmap(base_ptr, self._alloc_size)),
+@@ -784,6 +794,7 @@ class VmmCudaIPCWrapper(DeviceIPCWrapper):
+             RuntimeError: If any driver step fails.
+         """
+         driver = self._driver()
++        dmabuf_fd = -1
+         if self._kind == "posix_fd":
+             fd = resolve_fd(self._export_id)
+             try:
+@@ -791,6 +802,8 @@ class VmmCudaIPCWrapper(DeviceIPCWrapper):
+                     fd,
+                     driver.CUmemAllocationHandleType.CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR,
+                 )
++                if self._fd_is_dmabuf and err == driver.CUresult.CUDA_SUCCESS:
++                    dmabuf_fd = os.dup(fd)
+             finally:
+                 os.close(fd)
+             if err != driver.CUresult.CUDA_SUCCESS:
+@@ -807,6 +820,36 @@ class VmmCudaIPCWrapper(DeviceIPCWrapper):
+                     f"cuMemImportFromShareableHandle(fabric) failed: {err}"
+                 )
+ 
++        try:
++            base = self._map_imported(driver, handle, device_index)
++        except BaseException:
++            if dmabuf_fd >= 0:
++                os.close(dmabuf_fd)
++            raise
++        if dmabuf_fd >= 0:
++            try:
++                kv_dmabuf.register(base, self._alloc_size, dmabuf_fd)
++            except ValueError:
++                logger.warning(
++                    "VMM mapping at 0x%x overlaps a registered dma-buf; direct "
++                    "storage transfers will not use it",
++                    base,
++                )
++                os.close(dmabuf_fd)
++        return _VmmMapping(base_ptr=base, alloc_handle=handle, refcount=0)
++
++    def _map_imported(
++        self, driver: ModuleType, handle: object, device_index: int
++    ) -> int:
++        """Reserve a range, map the imported allocation into it and make it
++        accessible; unwinds and releases ``handle`` on failure.
++
++        Returns:
++            The mapped base address.
++
++        Raises:
++            RuntimeError: If any driver step fails.
++        """
+         err, base = driver.cuMemAddressReserve(self._alloc_size, 0, 0, 0)
+         if err != driver.CUresult.CUDA_SUCCESS:
+             driver.cuMemRelease(handle)
+@@ -829,7 +872,7 @@ class VmmCudaIPCWrapper(DeviceIPCWrapper):
+             driver.cuMemRelease(handle)
+             raise RuntimeError(f"cuMemSetAccess failed: {err}")
+ 
+-        return _VmmMapping(base_ptr=int(base), alloc_handle=handle, refcount=0)
++        return int(base)
+ 
+     @staticmethod
+     def _driver() -> ModuleType:
+diff --git a/lmcache/v1/platform/devices/rocm/ipc_wrapper.py b/lmcache/v1/platform/devices/rocm/ipc_wrapper.py
+index 1d0ae1aa..bd59687f 100644
+--- a/lmcache/v1/platform/devices/rocm/ipc_wrapper.py
++++ b/lmcache/v1/platform/devices/rocm/ipc_wrapper.py
+@@ -21,6 +21,8 @@ class VmmRocmIPCWrapper(VmmCudaIPCWrapper):
+     """:class:`VmmCudaIPCWrapper` on the HIP VMM API (``rocm.bindings``)."""
+ 
+     _wire_cls = VmmRocmIPCData
++    # hipMemExportToShareableHandle hands out the allocation's dma-buf.
++    _fd_is_dmabuf = True
+ 
+     @staticmethod
+     def _driver() -> ModuleType:
+diff --git a/lmcache/v1/platform/kv_dmabuf.py b/lmcache/v1/platform/kv_dmabuf.py
+new file mode 100644
+index 00000000..5e839d2f
+--- /dev/null
++++ b/lmcache/v1/platform/kv_dmabuf.py
+@@ -0,0 +1,160 @@
++# SPDX-License-Identifier: Apache-2.0
++"""dma-bufs of device memory this process maps, looked up by address.
++
++A storage or network device can be told to read and write device memory
++itself if it is given a dma-buf of that memory, but transfers are planned in
++this process's device addresses. This registry is the bridge: whoever maps
++device memory together with a dma-buf of it records the pair here, and a
++transfer resolves the addresses it wants moved to ``(dma-buf, offset)``.
++
++What feeds it today is a serving engine's KV cache imported through the VMM
++API, which arrives as a POSIX fd (see
++:class:`~lmcache.v1.platform.devices.cuda.ipc_wrapper.VmmCudaIPCWrapper`). On
++ROCm that fd is a dma-buf, and the wrapper registers a duplicate of it for
++the range it maps.
++
++Memory attached over legacy IPC has no entry, and none can be made on the
++importing side: ``hsa_amd_portable_export_dmabuf`` on such a mapping crashes
++the ROCm 10.2 runtime rather than refusing. The exporter has to hand the
++dma-buf over, as the VMM path does.
++"""
++
++# Future
++from __future__ import annotations
++
++# Standard
++from dataclasses import dataclass
++from typing import Callable
++import bisect
++import itertools
++import os
++import threading
++
++# First Party
++from lmcache.logging import init_logger
++
++logger = init_logger(__name__)
++
++
++@dataclass(frozen=True)
++class DeviceDmabuf:
++    """A dma-buf and the device address range of this process it backs.
++
++    Attributes:
++        key: Process-unique id of the registration, stable for its life.
++        fd: The dma-buf, owned by the registry.
++        base: First device address the dma-buf backs.
++        size: Number of bytes from ``base`` it backs.
++        offset: Offset inside the dma-buf of the byte at ``base``.
++    """
++
++    key: int
++    fd: int
++    base: int
++    size: int
++    offset: int
++
++    def offset_of(self, address: int) -> int:
++        """Return the offset inside the dma-buf of a device address."""
++        return self.offset + (address - self.base)
++
++
++_lock = threading.Lock()
++_keys = itertools.count(1)
++# Registrations sorted by base address; ranges do not overlap.
++_bases: list[int] = []
++_entries: list[DeviceDmabuf] = []
++# Called with a registration's key when it goes away.
++_listeners: list[Callable[[int], None]] = []
++
++
++def register(base: int, size: int, fd: int, offset: int = 0) -> DeviceDmabuf:
++    """Record that ``fd`` backs the device range ``[base, base + size)``.
++
++    Args:
++        base: First device address of the range in this process.
++        size: Length of the range in bytes.
++        fd: A dma-buf of the memory. The registry takes ownership and closes
++            it in :func:`unregister`.
++        offset: Offset inside the dma-buf of the byte at ``base``.
++
++    Returns:
++        The registration.
++
++    Raises:
++        ValueError: If the range overlaps one already registered.
++    """
++    with _lock:
++        index = bisect.bisect_right(_bases, base)
++        before = _entries[index - 1] if index else None
++        after = _entries[index] if index < len(_entries) else None
++        if (before is not None and before.base + before.size > base) or (
++            after is not None and base + size > after.base
++        ):
++            raise ValueError(
++                f"device range 0x{base:x}+{size} overlaps a registered dma-buf"
++            )
++        entry = DeviceDmabuf(next(_keys), fd, base, size, offset)
++        _bases.insert(index, base)
++        _entries.insert(index, entry)
++    return entry
++
++
++def unregister(base: int) -> None:
++    """Drop the registration starting at ``base`` and close its dma-buf.
++
++    Listeners hear of it first, so anything holding the dma-buf under its key
++    (an io_uring buffer slot, say) can let go. Unknown addresses are ignored.
++
++    Args:
++        base: The ``base`` the range was registered with.
++    """
++    with _lock:
++        index = bisect.bisect_left(_bases, base)
++        if index == len(_bases) or _bases[index] != base:
++            return
++        entry = _entries.pop(index)
++        _bases.pop(index)
++        listeners = list(_listeners)
++    for listener in listeners:
++        try:
++            listener(entry.key)
++        except Exception:
++            logger.exception("dma-buf unregister listener failed")
++    try:
++        os.close(entry.fd)
++    except OSError:
++        logger.warning("closing dma-buf fd %d failed", entry.fd)
++
++
++def resolve(address: int, nbytes: int) -> DeviceDmabuf | None:
++    """Return the registration backing ``[address, address + nbytes)``.
++
++    Args:
++        address: A device address of this process.
++        nbytes: Bytes from it that must lie in the same dma-buf.
++
++    Returns:
++        The registration, or None if no single one covers the range.
++    """
++    with _lock:
++        index = bisect.bisect_right(_bases, address) - 1
++        if index < 0:
++            return None
++        entry = _entries[index]
++    if address + nbytes > entry.base + entry.size:
++        return None
++    return entry
++
++
++def add_unregister_listener(listener: Callable[[int], None]) -> None:
++    """Call ``listener(key)`` whenever a registration goes away."""
++    with _lock:
++        _listeners.append(listener)
++
++
++def remove_unregister_listener(listener: Callable[[int], None]) -> None:
++    """Stop calling ``listener``; unknown listeners are ignored."""
++    with _lock:
++        if listener in _listeners:
++            _listeners.remove(listener)
