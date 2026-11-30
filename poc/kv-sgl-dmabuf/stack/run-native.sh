@@ -22,6 +22,9 @@
 # AIC_MODEL names the model (a Hub id in AIC_HF_HOME, or a directory such as
 # truncate_model.py writes), AIC_TEST_ARGS adds arguments to kv_direct_test.py.
 #
+# VLLM_KV_CACHE_LAYOUT=BLNHC, read by vLLM itself, puts the KV cache in one
+# allocation, which lets the direct mode move a chunk in one request.
+#
 # AIC_BENCH=1 runs kv_path_bench.py with AIC_BENCH_ARGS in place of the
 # round-trip test.
 #

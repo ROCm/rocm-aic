@@ -452,14 +452,26 @@ come back through LMCache, 82.6 MB a prompt in 14 chunks. A request asks for
 one token; the same request served from vLLM's own prefix cache is the floor,
 and the load time is the median latency above it.
 
-| Path | Mode | Load time | Rate | Requests to the NVMe a prompt |
-| --- | --- | --- | --- | --- |
-| NVMe to host memory to VRAM | `classic`: DRAM L1 that keeps nothing over an `fs_native` L2, `O_DIRECT` | 14.5 to 16.1 ms | 5.1 to 5.7 GB/s | file reads |
-| NVMe to a staging tensor in VRAM, then a GPU copy | `staged` | 11.5 to 12.6 ms | 6.6 to 7.2 GB/s | 14 |
-| NVMe to the KV blocks | `direct` | 12.8 to 14.3 ms | 5.8 to 6.4 GB/s | 420 |
+| Path | Mode | vLLM's default layout (`LBNHC`) | Block-outermost (`BLNHC`) |
+| --- | --- | --- | --- |
+| NVMe to host memory to VRAM | `classic`: DRAM L1 that keeps nothing over an `fs_native` L2, `O_DIRECT` | 14.5 to 16.1 ms | 14.3 to 16.7 ms |
+| NVMe to a staging tensor in VRAM, then a GPU copy | `staged` | 11.5 to 12.6 ms | 11.1 to 12.7 ms |
+| NVMe to the KV blocks | `direct` | 12.8 to 14.3 ms, 420 requests a prompt | 9.5 to 10.1 ms, 14 requests a prompt |
 
-Ranges are over three runs of each. All three return the same completions,
-and the same log-probabilities to the last bit.
+Ranges are over two or three runs of each. At 9.5 ms the direct path moves
+8.7 GB/s. Every cell returns the same completions, and the same
+log-probabilities to the last bit, across paths and across layouts.
+
+The layout decides what a request can cover. A fixed-buffer request names one
+registered buffer, and under vLLM's default layout the extensible KV cache is
+a separate allocation, so a separate dma-buf, for each layer: a chunk is a
+request a layer. `VLLM_KV_CACHE_LAYOUT=BLNHC`, which vLLM already has, puts
+the block outermost and the whole cache in one allocation. Each block then
+holds its layers side by side, a chunk is 120 short ranges (30 layers of 4
+blocks, 49 KB each) scattered through one dma-buf, and one request with an
+SGL covers it. vLLM needs no change for this. LMCache did: vLLM still
+exports the one allocation once per layer and the server maps each export
+separately, so the patch recognises mappings of one dma-buf as one buffer.
 
 What this does and does not say:
 
@@ -468,12 +480,12 @@ What this does and does not say:
   so no path is waiting for a device and the differences are the software
   around the I/O. On an SSD the copies the first two paths make, and the
   host memory bandwidth the first one uses, would weigh differently.
-- **The direct path is not ahead, and was far behind** until its requests
-  were queued together: issued one at a time, 420 requests a prompt took
-  57.7 ms (1.4 GB/s). Queued as a batch they take about what the staged
-  path's 14 do.
-- **The loads are small.** 13 ms above a 23 ms floor, with a millisecond or
-  two of run-to-run spread, on a model whose KV is 23 KB a token.
+- **Request count is what the direct path lives or dies by.** Issued one at
+  a time, 420 requests a prompt took 57.7 ms (1.4 GB/s); queued together,
+  about what the staged path takes; as 14 requests, less than it.
+- **The loads are small.** 10 to 16 ms above a 23 ms floor, with a
+  millisecond or two of run-to-run spread, on a model whose KV is 23 KB a
+  token.
 
 Two things about the setup that are not obvious:
 
@@ -525,12 +537,11 @@ before any mode completed.
   cache that vLLM grows or remaps needs the registration redone. Nothing here
   exercises that.
 - **Raw device and XFS only**, as in the series underneath.
-- **A request a layer.** A fixed-buffer request names one registered buffer,
-  and vLLM's extensible KV cache is one allocation, so one dma-buf, a layer.
-  A chunk is therefore at least as many requests as the model has layers,
-  where the staged path needs one. They are queued together, which hides
-  most of the cost; a request that could span registered buffers would
-  remove it.
+- **A request a dma-buf.** A fixed-buffer request names one registered
+  buffer. Under vLLM's default layout that makes a chunk a request a layer;
+  the block-outermost layout avoids it, at the cost of being a layout the
+  attention backend has to support. A request that could span registered
+  buffers would remove the dependence.
 - **Emulated NVMe proves the path, not the speed.** Even with a real GPU,
   QEMU moves the data between its image file and the BAR with the host CPU.
   On hardware the DMA is PCIe peer to peer, and needs an SSD that supports
