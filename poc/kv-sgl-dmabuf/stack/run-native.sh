@@ -16,6 +16,9 @@
 # vLLM always registers its KV cache through the VMM API, so the handle that
 # crosses to LMCache is a dma-buf fd (lmcache.mp.use_vmm_api=true).
 #
+# AIC_MODEL names the model (a Hub id in AIC_HF_HOME, or a directory such as
+# truncate_model.py writes), AIC_TEST_ARGS adds arguments to kv_direct_test.py.
+#
 # Logs go to /var/log/kvsgl-stack/NAME (NAME defaults to MODE).
 set -euo pipefail
 
@@ -32,11 +35,31 @@ mkdir -p "$logs"
 
 export PATH=$venv/bin:$PATH
 export LD_LIBRARY_PATH=/opt/rocm/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+# vLLM finds its ROCm platform through amdsmi, which ships with the runtime.
+export PYTHONPATH=/opt/rocm/share/amd_smi${PYTHONPATH:+:$PYTHONPATH}
 export PYTHONHASHSEED=0 PYTHONUNBUFFERED=1
 export ROCR_VISIBLE_DEVICES=0 HIP_VISIBLE_DEVICES=0
 export HF_HOME=$hf_home HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
-# rocjitsu runs kernels in software; do not let the watchdog end a slow one.
-export TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC=3600
+# AIC_GPU=real is a GPU passed through to the guest: none of the emulator's
+# workarounds, and vLLM's own sizes.
+gpu=${AIC_GPU:-emulated}
+if [ "$gpu" = emulated ]; then
+    # rocjitsu runs kernels in software; do not let the watchdog end a slow one.
+    export TORCH_NCCL_HEARTBEAT_TIMEOUT_SEC=3600
+    # hipBLASLt has no usable heuristic for the emulated gfx1250 (matmul fails
+    # with HIPBLAS_STATUS_INVALID_VALUE); rocBLAS runs every kernel of
+    # docker/scripts/rocjitsu-gpu-probe.py.
+    export TORCH_BLAS_PREFER_HIPBLASLT=0
+    # See guest-install-wheels.sh: no NCCL process group, top-k/top-p in torch
+    # and not the Triton kernel, and a KV cache margin that fits 1 GiB of VRAM.
+    export AIC_DIST_BACKEND=gloo AIC_TORCH_TOPK_TOPP=1
+    export AIC_KV_MARGIN_BYTES=${AIC_KV_MARGIN_BYTES:-67108864}
+    # vLLM's start-up profiling run is sized by these, and a kernel launch
+    # costs about two seconds here whatever its size.
+    max_seqs=${AIC_MAX_NUM_SEQS:-2} batched=${AIC_MAX_BATCHED_TOKENS:-64}
+else
+    max_seqs=${AIC_MAX_NUM_SEQS:-8} batched=${AIC_MAX_BATCHED_TOKENS:-2048}
+fi
 
 lmcache_args=(--no-separate-object-groups --host 0.0.0.0 --http-host 0.0.0.0 --http-port 8080 --port 6555
     --l1-size-gb "${AIC_L1_SIZE_GB:-1}" --eviction-policy LRU --max-gpu-workers 4
@@ -81,19 +104,23 @@ pids+=($!)
 wait_http http://127.0.0.1:8080/healthcheck 300 "${pids[0]}" || { tail -30 "$logs/lmcache.log"; exit 1; }
 
 kv_config='{"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{'
-kv_config+='"lmcache.mp.host":"tcp://localhost","lmcache.mp.port":6555,"lmcache.mp.use_vmm_api":true,'
+kv_config+='"lmcache.mp.host":"tcp://localhost","lmcache.mp.port":6555,'
+kv_config+="\"lmcache.mp.use_vmm_api\":${AIC_USE_VMM_API:-true},"
 kv_config+='"lmcache.mp.lazy_offload":false,"lmcache.mp.save_decode_cache":true}}'
 kernel_config='{"enable_jit_warmup":false,"enable_cutedsl_warmup":false,"enable_flashinfer_autotune":false}'
 
-echo "[$name] vllm serve $model (use_vmm_api=true)"
+# No --num-gpu-blocks-override, which the repository's rocjitsu test passes:
+# the VMM KV cache is sized from measured memory and vLLM refuses the two
+# together.
+echo "[$name] vllm serve $model on the $gpu GPU (use_vmm_api=${AIC_USE_VMM_API:-true})"
 VLLM_TARGET_DEVICE=rocm CUDA_VISIBLE_DEVICES='' VLLM_SERVER_DEV_MODE=1 \
     PYTORCH_ALLOC_CONF=expandable_segments:False PYTORCH_HIP_ALLOC_CONF=expandable_segments:False \
     python3 -m vllm.entrypoints.openai.api_server \
     --model "$model" --host 0.0.0.0 --port 8000 --tensor-parallel-size 1 \
-    --gpu-memory-utilization 0.85 --max-model-len 4096 --max-num-batched-tokens 256 \
+    --gpu-memory-utilization 0.85 --max-model-len 4096 --max-num-batched-tokens "$batched" \
     --load-format auto --block-size 64 --enable-prefix-caching --kv-cache-dtype auto \
     --attention-backend TRITON_ATTN --async-scheduling --enforce-eager \
-    --num-gpu-blocks-override "${AIC_GPU_BLOCKS:-50}" --kernel-config "$kernel_config" \
+    --max-num-seqs "$max_seqs" --kernel-config "$kernel_config" \
     --kv-transfer-config "$kv_config" > "$logs/vllm.log" 2>&1 &
 pids+=($!)
 wait_http http://127.0.0.1:8000/health "$ready_s" "${pids[1]}" || { tail -40 "$logs/vllm.log"; exit 1; }
@@ -103,7 +130,8 @@ expect=()
 [ "$mode" = direct ] && expect=(--expect-direct)
 [ "$mode" = staged ] && expect=(--expect-staged)
 rc=0
-python3 "$here/kv_direct_test.py" --model "$model" "${expect[@]}" | tee "$logs/test.log" || rc=$?
+# shellcheck disable=SC2086  # AIC_TEST_ARGS is a list of arguments
+python3 "$here/kv_direct_test.py" --model "$model" "${expect[@]}" --save "$logs/warm.json" ${AIC_TEST_ARGS:-} | tee "$logs/test.log" || rc=$?
 curl -fsS -m 5 http://127.0.0.1:8080/status > "$logs/lmcache-status.json" 2> /dev/null || true
 echo "[$name] rc=$rc, logs in $logs"
 exit "$rc"
