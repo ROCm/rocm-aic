@@ -268,6 +268,8 @@ keeps equal to bake's.
 | `NFS_DATA` | `/mnt/lmcache-nfs`; `/tmp/lmcache-emulate-nfs` (`lmcache-emulator`); `${AIC_LOCAL_ROOT}/nfs` (`.slurm/run-cliff.sbatch`) | `docker/docker-compose.yml` | Host path of the NFS-over-RDMA pool (L2b), mounted at `/data/nfs` |
 | `GDS_SLAB_DATA` | (empty); `/tmp/gds-slab-unused` (`lmcache`); `/mnt/m2m_nobackup/aic-cliff/slab` (`Makefile`, SPUR); `${AIC_LOCAL_ROOT}/slab` (`.slurm/run-cliff.sbatch`) | `docker/docker-compose.yml` | Host path of the hipFile slab file; required with `GDS_MODE=1` |
 | `GDS_MODE` | (empty); `0` (`x-lmcache-command`) | `docker/docker-compose.yml` | `1` uses the hipFile NVMe slab as L1 instead of DRAM (`make up-gds-l1`) |
+| `GDS_L1_BACKEND` | (empty) | `docker/docker-compose.yml` | Storage backend of the GDS L1 slab; empty leaves LMCache's choice (hipFile on ROCm). `iouring_dmabuf` is the experimental `io_uring` dma-buf backend and needs a kernel with dma-buf I/O (`poc/kv-sgl-dmabuf`) |
+| `LMCACHE_NVME_DIRECT_KV` | (empty) | `docker/docker-compose.yml` | `1` moves chunks straight between the GDS L1 slab and vLLM's KV blocks with NVMe scatter-gather commands. Experimental: needs `GDS_L1_BACKEND=iouring_dmabuf`, `LMCACHE_USE_VMM_API=true` and the vectored dma-buf kernel patch (`poc/kv-sgl-dmabuf`) |
 | `AIC_SHM_SIZE` | `64gb` | `docker/docker-compose.yml` | Size of the private `/dev/shm` shared by LMCache and vLLM; raise it when the L1 request is larger |
 <!-- END generated:gpu-storage -->
 

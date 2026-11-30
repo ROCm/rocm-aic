@@ -159,6 +159,8 @@ NVME_DATA: Host path of the local NVMe pool (L2a), mounted at `/data/nvme`. The 
 NFS_DATA: Host path of the NFS-over-RDMA pool (L2b), mounted at `/data/nfs`
 GDS_SLAB_DATA: Host path of the hipFile slab file; required with `GDS_MODE=1`
 GDS_MODE: `1` uses the hipFile NVMe slab as L1 instead of DRAM (`make up-gds-l1`)
+GDS_L1_BACKEND: Storage backend of the GDS L1 slab; empty leaves LMCache's choice (hipFile on ROCm). `iouring_dmabuf` is the experimental `io_uring` dma-buf backend and needs a kernel with dma-buf I/O (`poc/kv-sgl-dmabuf`)
+LMCACHE_NVME_DIRECT_KV: `1` moves chunks straight between the GDS L1 slab and vLLM's KV blocks with NVMe scatter-gather commands. Experimental: needs `GDS_L1_BACKEND=iouring_dmabuf`, `LMCACHE_USE_VMM_API=true` and the vectored dma-buf kernel patch (`poc/kv-sgl-dmabuf`)
 AIC_SHM_SIZE: Size of the private `/dev/shm` shared by LMCache and vLLM; raise it when the L1 request is larger
 
 [hf-logging]

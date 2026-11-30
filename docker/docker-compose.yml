@@ -93,6 +93,13 @@ x-lmcache-env: &lmcache-env
   LMCACHE_L1_SIZE_GB: "${LMCACHE_L1_SIZE_GB:-20}"
   GDS_MODE: "${GDS_MODE:-}"
   GDS_SLAB_DATA: "${GDS_SLAB_DATA:-}"
+  # GDS L1 only.  GDS_L1_BACKEND picks the slab's storage backend (empty =
+  # LMCache's own choice, hipFile on ROCm).  iouring_dmabuf drives the NVMe
+  # through io_uring on dma-bufs of device memory and needs a kernel with
+  # dma-buf I/O; with it, LMCACHE_NVME_DIRECT_KV=1 moves chunks straight
+  # between the slab and vLLM's KV blocks.  See poc/kv-sgl-dmabuf.
+  GDS_L1_BACKEND: "${GDS_L1_BACKEND:-}"
+  LMCACHE_NVME_DIRECT_KV: "${LMCACHE_NVME_DIRECT_KV:-}"
   AIC_L2_BACKEND: "${AIC_L2_BACKEND:-nixl}"
   LMCACHE_NVME_POOL: "${LMCACHE_NVME_POOL:-4096}"
   LMCACHE_NVME_SLOT_SIZE: "${LMCACHE_NVME_SLOT_SIZE:-268435456}"
@@ -131,6 +138,10 @@ x-lmcache-command: &lmcache-command
       _COORD_FLAGS="--coordinator-url $$LMCACHE_COORDINATOR_URL --coordinator-event-reporting"
     fi
     if [ "${GDS_MODE:-0}" = "1" ]; then
+      _GDS_FLAGS=""
+      if [ -n "$${GDS_L1_BACKEND:-}" ]; then
+        _GDS_FLAGS="--gds-l1-backend $$GDS_L1_BACKEND"
+      fi
       exec lmcache server \
         --no-separate-object-groups \
         --host 0.0.0.0 \
@@ -143,6 +154,7 @@ x-lmcache-command: &lmcache-command
         --worker-reap-timeout-seconds "$$LMCACHE_WORKER_REAP_TIMEOUT" \
         --prometheus-port 9091 \
         --gds-l1-path /data/slab \
+        $$_GDS_FLAGS \
         $$_COORD_FLAGS
     elif [ "$$AIC_L2_BACKEND" = "local_disk" ] || [ "$$AIC_L2_BACKEND" = "none" ]; then
       # DRAM L1 only on the CLI.  local_disk adds a native LocalDiskBackend L2
