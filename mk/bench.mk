@@ -49,7 +49,7 @@ endef
 client-build:
 	_builder=""; \
 	if docker buildx inspect $(AIC_BUILDX_BUILDER) >/dev/null 2>&1; then _builder="--builder $(AIC_BUILDX_BUILDER)"; fi; \
-	docker buildx bake $$_builder \
+	BUILDX_BAKE_ENTITLEMENTS_FS=0 docker buildx bake $$_builder \
 		--progress=$(BUILD_PROGRESS) \
 		--load \
 		-f "$(REPO_ROOT)/docker/docker-bake.hcl" \

@@ -549,6 +549,7 @@ target "client" {
     AGENT_KV_GIT_URL = AGENT_KV_GIT_URL
     AGENT_KV_REF     = AGENT_KV_REF
   }
+  secret     = tls_secret()
   cache-from = cache_from("noarch", "client")
   cache-to   = cache_to("noarch", "client")
 }

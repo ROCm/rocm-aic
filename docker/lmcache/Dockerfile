@@ -90,6 +90,14 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
         python3-dev \
         python3-pip
 
+# Corporate CA (optional): this stage starts from the raw ROCm image, not from
+# aic-base, so it does not inherit the one aic-base installs.  Same secret.
+RUN --mount=type=secret,id=tls_cert,required=false \
+    if [ -s /run/secrets/tls_cert ]; then \
+        cp /run/secrets/tls_cert /usr/local/share/ca-certificates/corp-ca.crt && \
+        update-ca-certificates; \
+    fi
+
 RUN rm -f /usr/lib/python3.*/EXTERNALLY-MANAGED
 
 RUN --mount=type=cache,target=/root/.cache/pip \

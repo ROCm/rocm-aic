@@ -17,7 +17,10 @@
 #
 # TLS/proxy configuration is handled entirely at runtime via environment
 # variables (REQUESTS_CA_BUNDLE, SSL_CERT_FILE, NO_PROXY, etc.) passed by
-# the caller; no certs are baked into the image.
+# the caller; no certs are baked into the image.  Behind a TLS-intercepting
+# proxy the build itself needs the corporate CA to reach PyPI and GitHub: pass
+# it as the tls_cert BuildKit secret (TLS_CERT for bake), which pip reads for
+# the two install steps and which is never stored in a layer.
 #
 # Build (from repo root):
 #   docker buildx bake -f docker/docker-bake.hcl client --load
@@ -40,24 +43,36 @@ RUN apt-get update \
 
 # agent-kv has no releases; GitHub serves any commit as a tarball, so the image
 # needs no git.
-RUN python -m venv /opt/aic/venv \
+RUN --mount=type=secret,id=tls_cert,required=false \
+    if [ -s /run/secrets/tls_cert ]; then \
+        cat /etc/ssl/certs/ca-certificates.crt /run/secrets/tls_cert > /tmp/ca-bundle.pem \
+        && export PIP_CERT=/tmp/ca-bundle.pem; \
+    fi \
+    && python -m venv /opt/aic/venv \
     && /opt/aic/venv/bin/pip install \
         openai httpx pyyaml tqdm \
         transformers huggingface-hub \
         prometheus-client aiohttp \
         matplotlib pandas numpy pytest \
-        "agent-kv[tiktoken] @ ${AGENT_KV_GIT_URL}/archive/${AGENT_KV_REF}.tar.gz"
+        "agent-kv[tiktoken] @ ${AGENT_KV_GIT_URL}/archive/${AGENT_KV_REF}.tar.gz" \
+    && rm -f /tmp/ca-bundle.pem
 
 # The otel extra adds aiperf's OTLP metrics exporter (--otel-url); the AIC
 # monitoring stack has no OTLP receiver, so nothing here uses it by default.
 # AIPERF_VERSION=latest installs whatever PyPI serves on the day of the build.
-RUN python -m venv /opt/aic/aiperf-venv \
+RUN --mount=type=secret,id=tls_cert,required=false \
+    if [ -s /run/secrets/tls_cert ]; then \
+        cat /etc/ssl/certs/ca-certificates.crt /run/secrets/tls_cert > /tmp/ca-bundle.pem \
+        && export PIP_CERT=/tmp/ca-bundle.pem; \
+    fi \
+    && python -m venv /opt/aic/aiperf-venv \
     && if [ "${AIPERF_VERSION}" = "latest" ]; then \
          /opt/aic/aiperf-venv/bin/pip install 'aiperf[otel]'; \
        else \
          /opt/aic/aiperf-venv/bin/pip install "aiperf[otel]==${AIPERF_VERSION}"; \
        fi \
-    && ln -s /opt/aic/aiperf-venv/bin/aiperf /usr/local/bin/aiperf
+    && ln -s /opt/aic/aiperf-venv/bin/aiperf /usr/local/bin/aiperf \
+    && rm -f /tmp/ca-bundle.pem
 
 # The container runs as whatever uid the caller picks, which has no passwd
 # entry and owns nothing in the image: every path a tool writes by default
