@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Overlay on qemu-minimal's qemu/stacks/rocm-golden.xml: one guest with an
+  emulated gfx1250 GPU (rocjitsu), an RDMA NIC on the loopback backend, QEMU's
+  emulated NVMe pointed at the GPU's VRAM BAR, and an SPDK vfio-user NVMe
+  controller with a RAM-backed namespace.  See README.md for how it is used.
+-->
+<fleet xmlns="http://qemu-tool/fleet/1.0">
+  <vm-count>1</vm-count>
+  <vm-name-prefix>kvsgl</vm-name-prefix>
+  <ssh-port-base>2622</ssh-port-base>
+  <sdxi-per-vm>0</sdxi-per-vm>
+  <spdk-image>docker.io/sbates130272/batesste-ci-images-ubuntu-spdk-libvfio-user-sbates-fork:20261119.gc3dd883-spdk.18d1d8d-vfu.3719c3a</spdk-image>
+  <devices>
+    <server type='ernic' id='nic0'>
+      <backend type='loopback'/>
+    </server>
+    <server type='rocjitsu' id='gpu0'/>
+    <server type='spdk' id='nvme-spdk'>
+      <namespaces>lba:malloc:256M</namespaces>
+      <serial>KVSGL-SPDK</serial>
+    </server>
+  </devices>
+  <ernic-tap>false</ernic-tap>
+  <vm-vcpus>8</vm-vcpus>
+  <vm-vmem>16384</vm-vmem>
+  <vm-shm-size>20g</vm-shm-size>
+  <vm-nvme>1</vm-nvme>
+  <vm-nvme-vram>true</vm-nvme-vram>
+  <p4-enable>false</p4-enable>
+  <vm-extra-hostfwd></vm-extra-hostfwd>
+  <grafana-enable>false</grafana-enable>
+  <logs-enable>false</logs-enable>
+</fleet>

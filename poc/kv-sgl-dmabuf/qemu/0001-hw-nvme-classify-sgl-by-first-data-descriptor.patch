@@ -1,0 +1,53 @@
+# hw/nvme: classify an SGL by its first data descriptor, not by the list
+#
+# Applies on the QEMU fork at 4cb9698b61 (branch pci-mmio-bridge-submit-rebase),
+# the commit the qemu-libvfio-user-sbates-fork images are built from.
+#
+# nvme_map_sgl() decides whether a transfer is DMA or directly mapped (CMB,
+# PMR, VRAM) from the address in the command's SGL descriptor.  For a Segment
+# or Last Segment descriptor that is the address of the descriptor list, which
+# lives in guest RAM, so a multi-descriptor SGL whose data blocks are all in
+# the GPU's VRAM BAR was set up as DMA and its first data block was then
+# refused with "Invalid Use of Controller Memory Buffer" (sc 0x12).  A
+# single-descriptor SGL into VRAM worked, because there the address is the
+# data's.
+#
+# Take the kind from the first descriptor of the segment instead.
+--- a/hw/nvme/ctrl.c	2026-11-04 15:30:20.586956609 -0600
++++ b/hw/nvme/ctrl.c	2026-11-27 17:59:20.209026033 -0600
+@@ -1192,7 +1192,7 @@
+     uint64_t nsgld;
+     uint32_t seg_len;
+     uint16_t status;
+-    hwaddr addr;
++    hwaddr addr, data_addr;
+     int ret;
+ 
+     sgld = &sgl;
+@@ -1200,7 +1200,25 @@
+ 
+     trace_pci_nvme_map_sgl(NVME_SGL_TYPE(sgl.type), len);
+ 
+-    nvme_sg_init(n, sg, nvme_addr_is_dma(n, addr));
++    /*
++     * Whether a transfer is DMA or directly mapped (CMB, PMR, VRAM) is a
++     * property of where its data goes, not of the memory holding the
++     * descriptors. A (Last) Segment descriptor points at descriptors, which
++     * are ordinarily in RAM even when every data block is in VRAM: take the
++     * kind from the first descriptor of the segment instead.
++     */
++    data_addr = addr;
++    if (NVME_SGL_TYPE(sgl.type) != NVME_SGL_DESCR_TYPE_DATA_BLOCK) {
++        NvmeSglDescriptor first;
++
++        if (le32_to_cpu(sgl.len) >= sizeof(first) &&
++            !nvme_addr_read(n, addr, &first, sizeof(first)) &&
++            NVME_SGL_TYPE(first.type) == NVME_SGL_DESCR_TYPE_DATA_BLOCK) {
++            data_addr = le64_to_cpu(first.addr);
++        }
++    }
++
++    nvme_sg_init(n, sg, nvme_addr_is_dma(n, data_addr));
+ 
+     /*
+      * If the entire transfer can be described with a single data block it can

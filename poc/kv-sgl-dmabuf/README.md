@@ -1,0 +1,385 @@
+# PoC: NVMe SGLs that DMA KV blocks straight into VRAM
+
+A proof of concept for loading and storing KV cache without a staging copy:
+vLLM exports its KV cache as a dma-buf, hands the fd to LMCache over a Unix
+socket, and LMCache issues NVMe commands whose scatter-gather lists point at
+the individual KV blocks inside that dma-buf. The SSD then reads and writes
+VRAM itself. One command covers many blocks that are neither adjacent nor page
+aligned, which is what an NVMe SGL can describe and a PRP list cannot.
+
+Everything here runs in a QEMU guest with an emulated GPU, built with
+`qemu-tool`. Nothing in the product images changes.
+
+## Result
+
+It works, end to end, on emulated hardware, with one kernel patch and one QEMU
+fix that this directory carries.
+
+| Question | Answer |
+| --- | --- |
+| Can a second process drive NVMe DMA into VRAM from an fd it was handed over IPC? | Yes. The exporter never touches storage; the I/O process never maps the memory. |
+| Does that hold for the fd vLLM and LMCache actually pass? | Yes. An fd from the HIP virtual memory API (`hipMemExportToShareableHandle`), which is what LMCache's fd channel carries, registers and transfers the same as one from `hsa_amd_portable_export_dmabuf`. |
+| Does the data land where it should? | Yes, both directions. The disk extent is read back through host buffers and VRAM is read back by the exporter; every byte inside and around the chunk is checked. |
+| One NVMe command, many KV blocks? | Yes, with the kernel patch in `kernel/`: `READV_FIXED`/`WRITEV_FIXED` on a dma-buf registered buffer become one command with an SGL data descriptor per block. |
+| Does QEMU's emulated NVMe support SGLs? | Yes: data block, segment and last-segment descriptors, byte granular (`SGLS=0x80001`). No bit bucket. A multi-descriptor SGL into VRAM needed the fix in `qemu/`. |
+| Does SPDK's vfio-user NVMe? | Yes, unmodified: up to 28 descriptors a command went straight into VRAM (`SGLS=0x2`, dword aligned). No bit bucket either. |
+| Does any of it fit LMCache as it is? | The first step does: `lmcache/iouring_dmabuf.py` is a GDS backend for LMCache v0.5.8 on this path, loaded by LMCache's own backend loader and passing against the raw namespace and an XFS slab file. It has not been run in a serving stack. |
+| NVMe-oF? | Not with this kernel path, which only teaches `nvme-pci`. See [NVMe-oF](#nvme-of). RDMA itself does the same job with SGE lists, shown here by `kv_rdma`. |
+
+The full matrix, from `run-all.sh` in the guest:
+
+```text
+kernel 7.2.6-kvsglvec+, vectored dma-buf I/O: yes
+     case                                                 result   commands
+PASS qemu: block per SQE, PRP                             ok       PRP: 128 command(s)
+PASS qemu: block per SQE, SGL forced                      ok       SGL: 128 command(s) with 1 data descriptor(s)
+PASS qemu: block per SQE, 5000-byte blocks                refused
+PASS qemu: vectored, 64 x 5120 bytes                      ok       SGL: 2 command(s) with 64 data descriptor(s)
+PASS qemu: vectored, 64 x 5000 bytes                      ok       SGL: 2 command(s) with 64 data descriptor(s)
+PASS qemu: vectored, 128 x 100 bytes                      ok       SGL: 2 command(s) with 128 data descriptor(s)
+PASS qemu: vectored, 400 x 512 bytes, one SQE             ok       SGL: 2 command(s) with 13 data descriptor(s); SGL: 6 command(s) with 129 data descriptor(s)
+PASS qemu: vectored, 28 layers x 16 x 32 KiB, one SQE     ok       SGL: 56 command(s) with 16 data descriptor(s)
+PASS qemu: vectored, 64 x 5000 bytes, HIP VMM export      ok       SGL: 2 command(s) with 64 data descriptor(s)
+PASS qemu: vectored, 5002-byte blocks (not dword)         refused
+PASS qemu: 28 layers x 16 x 32 KiB, block per SQE         ok       SGL: 896 command(s) with 1 data descriptor(s)
+PASS spdk: block per SQE, 8192-byte blocks                ok       PRP: 128 command(s)
+PASS spdk: block per SQE, 5120-byte blocks                refused
+PASS spdk: vectored, 64 x 5120 bytes                      ok       SGL: 2 command(s) with 13 data descriptor(s); SGL: 2 command(s) with 26 data descriptor(s); SGL: 2 command(s) with 27 data descriptor(s)
+PASS spdk: vectored, 512 x 5000 bytes, one SQE            ok       SGL: 2 command(s) with 14 data descriptor(s); SGL: 30 command(s) with 27 data descriptor(s); SGL: 8 command(s) with 28 data descriptor(s)
+PASS rdma: 64 x 5120 bytes, 8 SGEs a work request         ok       8 work request(s) of up to 8 SGEs
+PASS rdma: 64 x 5000 bytes, 8 SGEs a work request         ok       8 work request(s) of up to 8 SGEs
+PASS rdma: 64 x 5120 bytes, 1 SGE a work request          ok       64 work request(s) of up to 1 SGEs
+PASS rdma: 64 x 5000 bytes, HIP VMM export                ok       8 work request(s) of up to 8 SGEs
+19 of 19 cases as expected; logs in /tmp/kvsgl-logs
+```
+
+Command counts are for a store plus a load. Reading the rows:
+
+- **A chunk is many small ranges.** One chunk of 16 KV blocks in a 28-layer
+  model with 32 KiB a block is 448 ranges and 14 MiB. A block per request is
+  448 NVMe commands each way. Vectored, it is one `io_uring` request, which
+  the block layer cuts at the controller's 512 KiB transfer limit into 28
+  commands of 16 descriptors.
+- **Only an SGL fits blocks that are not whole LBAs.** A 5000-byte block
+  cannot be read with a command of its own, on any LBA size. As one of many
+  descriptors in a command whose total is whole LBAs, it can.
+- **The descriptor count follows the device.** A request is split so that no
+  command has more ranges than the queue's `max_segments`: 129 for QEMU's
+  controller, 33 for SPDK's.
+- **The export call does not matter.** The `HIP VMM export` rows allocate and
+  export the way vLLM's extensible KV cache does, and behave the same.
+- **`refused` rows are the limits doing their job**: a block per request with
+  blocks that are not whole LBAs, and ranges that are not dword aligned.
+
+Timings are not in the table on purpose. The GPU, the SSD and the PCIe between
+them are all emulated, so the only thing the numbers show is that fewer
+commands is less emulation.
+
+## How the micro-test is put together
+
+```text
+ kv_exporter  (vLLM stand-in)                    kv_io / kv_rdma  (LMCache stand-in)
+ ───────────────────────────                     ───────────────────────────────────
+ KV cache in VRAM: hipMalloc, or
+ hipMemCreate + hipMemMap (--vmm)
+ export as a dma-buf ─► fd
+        │
+        └── AF_UNIX SOCK_SEQPACKET, SCM_RIGHTS ───► fd
+            16-byte export id + fd, ACK                │
+            (LMCache's fd_channel.py framing)          ├─ io_uring: register the fd as a
+                                                       │  fixed buffer against the NVMe
+ fill VRAM / copy VRAM out  ◄── commands ──────────────┤  READV_FIXED / WRITEV_FIXED
+ with hipMemcpy, for checking                          │  { offset in dma-buf, length } x N
+                                                       │
+                                                       └─ or: ibv_reg_dmabuf_mr, RDMA
+                                                          READ / WRITE with N SGEs
+
+                      NVMe controller ◄── SGL: N data descriptors ──► GPU VRAM BAR
+```
+
+- `kv_exporter` allocates a paged KV cache the way vLLM lays one out, layers
+  back to back and `num_blocks` blocks of `block_bytes` in each, exports it and
+  sends the fd. With `--vmm` it allocates and exports through the HIP virtual
+  memory API, as vLLM's extensible KV cache and LMCache's `VmmRocmIPCWrapper`
+  do; otherwise with `hipMalloc` and `hsa_amd_portable_export_dmabuf`. It uses the same message framing as LMCache's
+  `lmcache/v1/platform/fd_channel.py`. After that it only fills VRAM with a
+  pattern or copies VRAM out when asked.
+- `kv_io` picks a chunk: a random set of block ids, the same in every layer.
+  STORE writes those ranges of VRAM to a contiguous extent on the device, then
+  reads the extent and a megabyte either side of it back through ordinary
+  `O_DIRECT` host buffers. LOAD writes a pattern to the extent, reads it into
+  the ranges, and has the exporter copy all of VRAM out: the chunk must be in
+  its blocks and every other byte of VRAM must be untouched.
+- `kv_rdma` does the same with the RDMA NIC and a second queue pair on the same
+  device whose host memory stands in for a remote store.
+- `run-test.sh` runs one case and reports, from kprobes on the two functions
+  in `nvme-pci` that build a dma-buf request's data pointer, how many commands
+  went out as PRPs and how many as SGLs with how many descriptors.
+
+The test target can be the raw namespace or a file on XFS on it, which is what
+an LMCache GDS slab is: `--dev /mnt/nvme/lmcache_gds_slab.bin` passes in both
+modes with no further kernel change.
+
+## What it took
+
+### Kernel: vectored dma-buf registered buffers
+
+The starting point is the `io_uring` dma-buf read/write series, as backported
+to 7.2 in kernel-tools (`patches/dmabuf-72x-backport`, 20 patches). It lets a
+dma-buf be registered as an `io_uring` fixed buffer against a block device or
+an XFS file, and `READ_FIXED`/`WRITE_FIXED` then take a single offset and
+length into it. That is one contiguous range of VRAM a request, so one NVMe
+command a KV block. It already carries an NVMe SGL path, but what its
+descriptors follow is how the *dma-buf* is fragmented, not what the caller
+wants scattered.
+
+[`kernel/0001-vectored-dma-buf-registered-buffers.patch`](kernel/0001-vectored-dma-buf-registered-buffers.patch)
+adds `READV_FIXED`/`WRITEV_FIXED` for such a buffer:
+
+- Each `iovec` names a byte range of the dma-buf, `iov_base` being the offset.
+  The request moves their concatenation to or from one extent of the device.
+- The ranges travel as a `struct dma_buf_io_vec` in the `iov_iter` and in the
+  bio. Positions count bytes into the concatenation, so the block layer
+  advances, clones and splits such a bio exactly as it does a single range.
+- A bio is split so no request has more ranges than `max_segments`, and ranges
+  that break the queue's `dma_alignment` are refused.
+- `nvme-pci` builds SGL data descriptors range by range, always uses an SGL
+  for a vectored request, and fails it on a controller without SGLs.
+
+It adds about 370 lines and is deliberately a proof of concept: see
+[Limits](#limits).
+
+### QEMU: multi-descriptor SGLs into VRAM
+
+The fork QEMU's emulated NVMe can DMA into the GPU's VRAM BAR (`vram-dev`).
+`nvme_map_sgl()` decided whether a transfer is DMA or directly mapped from the
+address in the command's own SGL descriptor. For a segment descriptor that is
+the address of the descriptor *list*, which is in guest RAM, so the first data
+block in VRAM was then refused with status 0x12, Invalid Use of Controller
+Memory Buffer. A single-descriptor SGL worked, which is why the earlier
+dma-buf tests never saw it.
+[`qemu/0001-hw-nvme-classify-sgl-by-first-data-descriptor.patch`](qemu/0001-hw-nvme-classify-sgl-by-first-data-descriptor.patch)
+takes the kind from the first descriptor of the segment. The decision is made
+the same way for the CMB and PMR, in code the fork shares with upstream, so
+the same failure is likely there for a multi-descriptor SGL into a CMB; that
+was not tried.
+
+### Things found on the way
+
+- **NVMe multipath has no dma-buf path.** Registering a dma-buf against a
+  multipath head device returns `EOPNOTSUPP`. SPDK's controller reports itself
+  multipath capable, so its namespace only worked with
+  `nvme_core.multipath=N`. `guest-setup.sh` reloads the drivers that way.
+- **No bit bucket descriptors** in either emulated controller, so a read
+  cannot skip bytes of the on-disk chunk. The on-disk layout has to be exactly
+  the bytes wanted, in order, padded to an LBA. The Linux `nvme-pci` driver
+  never sends one in any case.
+- **`nvme_setup_cmd` cannot tell PRP from SGL.** That tracepoint fires before
+  the PCI driver builds the data pointer, so its `flags` field is always 0.
+  Hence the kprobes.
+- **`ktool dmabuf-test` is stale** against the installed `qemu-tool`: it asks
+  for a `vfio-user-rocjitsu-vm` stack that no longer exists.
+
+### NVMe-oF
+
+Read from the SPDK and kernel sources rather than run:
+
+- **PCIe-style SGLs do not go over fabrics.** An NVMe-oF command carries a
+  transport SGL: keyed data blocks naming remote memory for RDMA, a single
+  transport or in-capsule descriptor for TCP. Where the bytes land in host
+  memory is the host stack's business.
+- **RDMA can scatter, in principle.** SPDK's RDMA target accepts up to 16 keyed
+  descriptors a command (`MSDBD`). Linux `nvme-rdma` never sends more than one:
+  it registers the request as one fast-registration memory region, whose pages
+  must be contiguous in the middle, or sends small writes inline.
+- **The dma-buf series is `nvme-pci` only.** `nvme-rdma` and `nvme-tcp` have no
+  dma-buf request path in this kernel, so a dma-buf registered buffer cannot
+  target an NVMe-oF namespace at all yet.
+
+What works today for a remote store is RDMA directly, as `kv_rdma` shows: an
+`ibv_reg_dmabuf_mr()` of the same fd, and work requests whose SGE lists name
+the KV blocks. The emulated NIC takes 8 SGEs a work request.
+
+## Reproducing it
+
+All of this was run on a WSL2 host with KVM, with `qemu-tool` 1.4.1 from
+qemu-minimal.
+
+1. **Build the kernel**: Linux v7.2.6, the backported series, then the
+   vectored patch:
+
+   ```bash
+   git clone --depth 1 -b v7.2.6 https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
+   cd linux
+   git am <kernel-tools>/patches/dmabuf-72x-backport/*.patch
+   git apply <this dir>/kernel/0001-vectored-dma-buf-registered-buffers.patch
+   ```
+
+   Configure from the guest's own `/boot/config-*` and `lsmod`
+   (`make LSMOD=... localmodconfig`), set `LOCALVERSION`, and
+   `make -j$(nproc) bindeb-pkg`. Leaving the last `git apply` out gives the
+   kernel the `block per SQE` rows need and nothing more, which is how the
+   baseline was measured.
+
+2. **Build QEMU with the fix**, inside the image the stack runs, so the binary
+   matches its libraries:
+
+   ```bash
+   git -C <qemu fork> apply <this dir>/qemu/0001-hw-nvme-classify-sgl-by-first-data-descriptor.patch
+   docker run --rm -v <qemu fork>:/build/qemu --entrypoint sh <qemu-ref image> -c \
+     'cd /build/qemu && ./configure --target-list=x86_64-softmmu --enable-slirp --prefix=/opt/qemu && make -j"$(nproc)"'
+   ```
+
+3. **Bring the fleet up** with [`fleet-overlay.xml`](fleet-overlay.xml) over
+   the `rocm-golden.xml` of qemu-minimal, sharing a host directory with the guest:
+
+   ```bash
+   qemu-tool quick-start up --yes --no-metrics --no-size-from-host \
+     --xml <qemu-minimal>/qemu/stacks/rocm-golden.xml --xml fleet-overlay.xml \
+     --stack-dir /var/lib/qemu-tool/stacks/kvsgl --filesystem <share>
+   ```
+
+   Mount the patched binary over the image's with a
+   `docker-compose.override.yml` in the stack directory, then restart the
+   stack:
+
+   ```yaml
+   services:
+     qemu-1:
+       volumes:
+         - "<path>/qemu-system-x86_64:/opt/qemu/bin/qemu-system-x86_64:ro"
+   ```
+
+4. **Stage what the guest needs** in the share: the kernel packages, this
+   directory's sources as `poc/`, and the GPU's discovery blob, which belongs
+   to the rocjitsu build serving the socket:
+
+   ```bash
+   docker exec kvsgl-rocjitsu-1-1 sh -c \
+     'rj-ip-discovery gfx1250 /tmp/i.bin >&2 && cat /tmp/i.bin' > <share>/ip_discovery.bin
+   ```
+
+5. **In the guest** (`qemu-tool ssh kvsgl-1`): install the kernel packages
+   with `dpkg -i`, which also has DKMS rebuild amdgpu for them, then
+
+   ```bash
+   sudo /mnt/host/poc/guest-boot-kernel.sh 7.2.6-<localversion>+
+   # after the reboot
+   sudo mount -t 9p -o trans=virtio,version=9p2000.L hostfs /mnt/host
+   sudo /mnt/host/poc/guest-setup.sh
+   sudo /opt/kvsgl/run-all.sh
+   ```
+
+To run the LMCache backend's test there as well, the guest needs a Python
+with PyTorch (the CPU build is enough) and an LMCache v0.5.8 source tree with
+the backend copied in:
+
+```bash
+cp /opt/kvsgl/lmcache/iouring_dmabuf.py <lmcache tree>/lmcache/v1/gpu_connector/gds_backends/
+sudo env PYTHONPATH=<lmcache tree> LD_LIBRARY_PATH=/opt/rocm/lib \
+    LMCACHE_KVSGL_RING_LIB=/opt/kvsgl/build/libkvsgl_ring.so \
+    <venv>/bin/python /opt/kvsgl/lmcache/test_backend.py /dev/nvme1n1
+```
+
+Installing PyTorch inside the guest needs the corporate TLS root installed
+there first; nothing else above needs the guest to reach the network.
+
+## From the micro-test to vLLM and LMCache
+
+The micro-test is two stand-ins. What each side already has, and what is
+missing, in the versions this repository pins (vLLM v0.34.0, LMCache v0.5.8):
+
+| Piece | State |
+| --- | --- |
+| vLLM KV cache exportable as an fd on ROCm | There: the extensible KV cache with `lmcache.mp.use_vmm_api=true`, kept on ROCm by `patches/vllm/02-vllm-rocm-extensible-kv-fd-exporter.patch`. |
+| fd from vLLM to the LMCache server | There: `fd_channel.py`, `SCM_RIGHTS`, keyed by export id. The micro-test uses its framing. |
+| The server keeping the fd | Missing. `VmmCudaIPCWrapper._import_and_map()` imports the fd with `hipMemImportFromShareableHandle` and closes it. The direct path needs a duplicate kept for the life of the registration. |
+| Is that fd a dma-buf the block layer accepts? | Yes, on the emulated GPU with ROCm 10.2: `kv_exporter --vmm` exports with `hipMemExportToShareableHandle` and both NVMe and RDMA take the fd. An extensible KV cache is several such allocations mapped into one range, so several fds, each registered and addressed on its own; the micro-test uses one. |
+| NVMe to GPU memory in LMCache | There, as GDS: `gds_backends/` (`hipfile`, `ugds`, ...) read a slab into a *staging* tensor the server owns, and a GPU copy then scatters staging into the KV blocks (`object_group_transfer/nvme_dma.py`, then the block transfer). |
+| NVMe straight into the KV blocks | Missing; this is the PoC. A transfer engine that, for a chunk, computes each block's `(offset, length)` in vLLM's allocation and issues one vectored request against the slab, in place of the staging read plus the scatter copy. |
+
+So there are two steps in LMCache.
+
+**A GDS backend on `io_uring` dma-buf buffers** is small and independent of
+SGLs. [`lmcache/iouring_dmabuf.py`](lmcache/iouring_dmabuf.py) is one, written
+against v0.5.8's `gds_backends` interface: it exports a registered staging
+tensor with `hsa_amd_portable_export_dmabuf`, registers the fd in a ring slot
+on first use against the slab, and serves `read_async`/`write_async` with
+`READ_FIXED`/`WRITE_FIXED`. The slab is a directory on XFS, as for hipFile, or
+a raw block device, as for uGDS, and no vendor file library or driver is
+involved. It needs only the backported series. The `io_uring` calls are in a
+small C shim, [`lmcache/kvsgl_ring.c`](lmcache/kvsgl_ring.c), which `ctypes`
+loads.
+
+**Loading straight into the KV blocks** is the PoC proper. The backend's
+handle has `readv_async` and `writev_async` for it: one slab extent and a
+list of `(offset, size)` ranges in one registered buffer, which the vectored
+kernel patch turns into one command. What remains is the transfer engine that
+uses them, in place of the staging read plus the scatter copy: for a chunk,
+compute each block's range in vLLM's allocation, register the kept fd rather
+than a staging tensor's, and issue the request. The on-disk chunk then has to
+be exactly the concatenation of the ranges, since nothing can be skipped on
+the way in.
+
+[`lmcache/test_backend.py`](lmcache/test_backend.py) drives the backend in
+the guest through `create_backend("iouring_dmabuf")`, LMCache's own loader,
+and checks whole-block, partial-block and vectored transfers in both
+directions from outside the backend:
+
+```text
+  PASS: LMCache's loader lists the backend
+  slab /dev/nvme1n1, block size 512
+  PASS: write_async: 1 MiB of GPU memory is in the slab at its offset
+  PASS: read_async: 1 MiB of the slab is in GPU memory at its offset
+  PASS: write_async: 13192 bytes, with a partial last block
+  PASS: read_async: 13192 bytes, with a partial last block
+  PASS: readv_async: 64 ranges of 5000 bytes in their places, nothing between them touched
+  PASS: writev_async: 64 ranges of 5000 bytes gathered in order
+ALL PASS
+```
+
+and the same against a slab file on XFS, where the block size is 4096 and the
+vectored case is 128 ranges of 5120 bytes.
+
+What that test is not: the guest has no ROCm PyTorch, so the "tensor" is a
+`hipMalloc` allocation behind the four attributes a backend reads, and PyTorch
+is the CPU build with `torch.version.hip` set to get past the backend's
+environment check. Nothing has run under `lmcache server` or against vLLM;
+that needs a real GPU. Two things the backend gives up that a real one should
+not: every transfer waits for its stream and for the device before returning,
+and a transfer that is not whole blocks moves its tail through host memory.
+
+## Limits
+
+- **One SGL segment a command.** A request is split at `max_segments` ranges
+  and the driver builds a single descriptor page; chaining segments would
+  raise that.
+- **Ranges adjacent in DMA space are not merged** into one descriptor.
+- **Alignment is the queue's, not the controller's.** Ranges must be dword
+  aligned because the queue says so, although QEMU's controller advertises
+  byte granular SGLs.
+- **Completion is whole or nothing.** A vectored request that fails part way
+  reports an error with no account of which ranges were written.
+- **The dma-buf has to stay put.** The registration pins the mapping; a KV
+  cache that vLLM grows or remaps needs the registration redone. Nothing here
+  exercises that.
+- **Raw device and XFS only**, as in the series underneath.
+- **Emulation proves the path, not the speed.** The GPU's VRAM is host memory
+  behind a vfio-user BAR. On hardware the DMA is real PCIe peer to peer and
+  needs the SSD and the GPU to be able to reach each other.
+
+## Files
+
+| File | What it is |
+| --- | --- |
+| `kvsgl.h` | fd-channel framing, KV geometry, patterns and the checks both I/O programs share |
+| `kv_exporter.cpp` | vLLM stand-in: VRAM KV cache, dma-buf export, fd over `SCM_RIGHTS` |
+| `kv_io.cpp` | LMCache stand-in for NVMe: `io_uring` fixed dma-buf, per-block or vectored |
+| `kv_rdma.cpp` | LMCache stand-in for RDMA: dma-buf memory region, SGE lists |
+| `run-test.sh`, `run-all.sh` | one case, and the matrix, inside the guest |
+| `guest-setup.sh`, `guest-boot-kernel.sh` | guest preparation after a boot, and choosing the kernel to boot |
+| `lmcache/iouring_dmabuf.py` | LMCache GDS backend on `io_uring` dma-buf buffers, with vectored reads and writes |
+| `lmcache/kvsgl_ring.c` | the `io_uring` calls the backend makes, as a shared library |
+| `lmcache/test_backend.py` | the backend's test, run in the guest |
+| `fleet-overlay.xml` | the `qemu-tool` fleet: GPU, NIC, QEMU NVMe, SPDK NVMe |
+| `kernel/`, `qemu/` | the two patches |

@@ -1,0 +1,717 @@
+# io_uring, block, nvme-pci: vectored dma-buf registered buffers
+#
+# Applies on Linux v7.2.6 after the 20-patch io_uring dma-buf backport in
+# kernel-tools (patches/dmabuf-72x-backport), which gives READ_FIXED and
+# WRITE_FIXED on a dma-buf registered buffer: one contiguous range of the
+# dma-buf per request.
+#
+# This adds READV_FIXED and WRITEV_FIXED on such a buffer.  Each iovec names a
+# byte range of the dma-buf (iov_base is the offset into it), and the request
+# transfers their concatenation to or from one contiguous extent of the
+# device.  nvme-pci turns every range into SGL data descriptors of its own, so
+# a single NVMe command scatters into, or gathers from, places in the dma-buf
+# that are neither adjacent nor page aligned -- which PRPs cannot express.
+#
+# How it is carried:
+#   - struct dma_buf_io_vec { iov, nr } rides in the iov_iter (in the union
+#     with nr_segs) and in the bio (bi_dmabuf_vec).  With it set, iterator and
+#     bio positions count bytes into the concatenation of the ranges, so
+#     advancing, reverting, cloning and splitting work as for a single range.
+#   - io_uring imports the user's iovecs unchanged and keeps them in the
+#     request's iou_vec for the life of the I/O, and attaches the dma-buf map
+#     on every issue of the vectored opcodes as it does for the plain ones.
+#   - The block layer splits a vectored bio so that no request has more
+#     ranges than the queue's max_segments, and refuses ranges that break the
+#     queue's dma_alignment.
+#   - nvme-pci always uses an SGL for a vectored request and fails it with
+#     BLK_STS_NOTSUPP on a controller without SGL support.
+#
+# Proof of concept: one SGL segment (256 descriptors) per command, no
+# coalescing of ranges that happen to be DMA-adjacent, raw block devices only.
+diff --git a/block/bio.c b/block/bio.c
+index c39bea83c..a5d760666 100644
+--- a/block/bio.c
++++ b/block/bio.c
+@@ -861,6 +861,8 @@ static int __bio_clone(struct bio *bio, struct bio *bio_src, gfp_t gfp)
+ 	bio->bi_write_hint = bio_src->bi_write_hint;
+ 	bio->bi_write_stream = bio_src->bi_write_stream;
+ 	bio->bi_iter = bio_src->bi_iter;
++	if (op_is_dmabuf(bio_src->bi_opf))
++		bio->bi_dmabuf_vec = bio_src->bi_dmabuf_vec;
+ 
+ 	if (bio->bi_bdev) {
+ 		if (bio->bi_bdev == bio_src->bi_bdev &&
+@@ -1204,8 +1206,10 @@ bool bio_iov_iter_set(struct bio *bio, const struct iov_iter *iter)
+ 	bio->bi_iter.bi_bvec_done = iter->iov_offset;
+ 	bio->bi_iter.bi_size = iov_iter_count(iter);
+ 	bio_set_flag(bio, BIO_CLONED);
+-	if (iov_iter_is_dmabuf_map(iter))
++	if (iov_iter_is_dmabuf_map(iter)) {
+ 		bio->bi_opf |= REQ_NOMERGE | REQ_DMABUF;
++		bio->bi_dmabuf_vec = iter->dmabuf_vec;
++	}
+ 	return true;
+ }
+ 
+diff --git a/block/blk-merge.c b/block/blk-merge.c
+index 07bd6e9de..cb8d1f6a3 100644
+--- a/block/blk-merge.c
++++ b/block/blk-merge.c
+@@ -320,6 +320,39 @@ static inline unsigned int bvec_seg_gap(struct bio_vec *bvprv,
+ 	return bv->bv_offset | (bvprv->bv_offset + bvprv->bv_len);
+ }
+ 
++/*
++ * A vectored dma-buf bio needs at least one segment for each of its ranges.
++ * Returns how many bytes from the bio's position its first @max_segs ranges
++ * cover, or a negative error if a range breaks the device's alignment.
++ */
++static u64 bio_dmabuf_vec_bytes(struct bio *bio, unsigned max_segs,
++		unsigned align_mask, int *err)
++{
++	const struct dma_buf_io_vec *vec = bio->bi_dmabuf_vec;
++	u64 pos = bio->bi_iter.bi_bvec_done;
++	unsigned nsegs = 0, i;
++	u64 bytes = 0;
++
++	*err = 0;
++	for (i = 0; i < vec->nr && nsegs < max_segs; i++) {
++		u64 off = (unsigned long)vec->iov[i].iov_base;
++		u64 len = vec->iov[i].iov_len;
++
++		if ((off | len) & align_mask) {
++			*err = -EINVAL;
++			return 0;
++		}
++		if (pos >= len) {
++			pos -= len;
++			continue;
++		}
++		bytes += len - pos;
++		pos = 0;
++		nsegs++;
++	}
++	return bytes;
++}
++
+ static inline int bio_split_io_at_dmabuf(struct bio *bio,
+ 		const struct queue_limits *lim, unsigned *segs,
+ 		unsigned max_bytes, unsigned len_align_mask,
+@@ -348,8 +381,19 @@ static inline int bio_split_io_at_dmabuf(struct bio *bio,
+ 	 * least N multiplied by the segment size. It's stricter than walking
+ 	 * the segments and might cause extra splitting.
+ 	 */
+-	max_segs_bytes = (u64)lim->max_segments << seg_shift;
+-	bytes = min_t(u64, bytes, max_segs_bytes - offset);
++	if (bio->bi_dmabuf_vec) {
++		int err;
++
++		/* Every range of a vectored I/O is a segment of its own. */
++		max_segs_bytes = bio_dmabuf_vec_bytes(bio, lim->max_segments,
++						      start_align_mask, &err);
++		if (err)
++			return err;
++		bytes = min_t(u64, bytes, max_segs_bytes);
++	} else {
++		max_segs_bytes = (u64)lim->max_segments << seg_shift;
++		bytes = min_t(u64, bytes, max_segs_bytes - offset);
++	}
+ 	if (bytes != bio->bi_iter.bi_size)
+ 		return bytes;
+ 	return 0;
+diff --git a/drivers/nvme/host/pci.c b/drivers/nvme/host/pci.c
+index 9e0d2fd9c..6f1b30465 100644
+--- a/drivers/nvme/host/pci.c
++++ b/drivers/nvme/host/pci.c
+@@ -1240,41 +1240,98 @@ static void nvme_pci_sgl_set_seg(struct nvme_sgl_desc *sge,
+ 	sge->type = NVME_SGL_FMT_LAST_SEG_DESC << 4;
+ }
+ 
+-static unsigned int nvme_pci_dmabuf_sgl_nents(struct request *req)
++/*
++ * Describe the bytes [offset, offset + len) of the dma-buf as SGL data
++ * descriptors, one per DMA-contiguous piece. With no @sg_list the pieces are
++ * only counted. Returns false if the range is not covered by the mapping or
++ * does not fit in @entries descriptors.
++ */
++static bool nvme_pci_dmabuf_sgl_range(struct nvme_dmabuf_map *map, u64 offset,
++		u64 len, struct nvme_sgl_desc *sg_list, unsigned int *mapped,
++		unsigned int entries)
+ {
+-	struct bio *bio = req->bio;
+-	struct nvme_dmabuf_map *map = to_nvme_dmabuf_map(bio->bi_dmabuf_map);
+ 	struct scatterlist *sg;
+ 	unsigned long tmp;
+-	size_t offset = bio->bi_iter.bi_bvec_done;
+-	size_t remaining = blk_rq_payload_bytes(req);
+-	unsigned int nents = 0;
+ 
+ 	for_each_sgtable_dma_sg(map->sgt, sg, tmp) {
+-		size_t sg_len = sg_dma_len(sg);
++		u64 sg_len = sg_dma_len(sg);
++		dma_addr_t addr = sg_dma_address(sg);
++		u32 chunk;
+ 
+-		if (!remaining)
++		if (!len)
+ 			break;
+ 		if (offset >= sg_len) {
+ 			offset -= sg_len;
+ 			continue;
+ 		}
+ 
++		addr += offset;
+ 		sg_len -= offset;
+ 		offset = 0;
+ 
+-		do {
+-			size_t chunk = min(remaining, sg_len);
++		chunk = min(len, sg_len);
++		if (sg_list) {
++			if (WARN_ON_ONCE(*mapped == entries))
++				return false;
++			nvme_pci_sgl_set_data(&sg_list[*mapped], addr, chunk);
++		}
++		(*mapped)++;
++		len -= chunk;
++	}
++
++	return !len;
++}
++
++/*
++ * Walk the payload of a dma-buf request. A plain request is one range of the
++ * dma-buf starting at the bio's position. A vectored one is the concatenation
++ * of the ranges in bi_dmabuf_vec, the bio's position counting bytes into it:
++ * every range gets descriptors of its own, which is what lets one command
++ * scatter into places that are neither adjacent nor page aligned.
++ */
++static bool nvme_pci_dmabuf_sgl_walk(struct request *req,
++		struct nvme_sgl_desc *sg_list, unsigned int *mapped,
++		unsigned int entries)
++{
++	struct bio *bio = req->bio;
++	struct nvme_dmabuf_map *map = to_nvme_dmabuf_map(bio->bi_dmabuf_map);
++	const struct dma_buf_io_vec *vec = bio->bi_dmabuf_vec;
++	u64 pos = bio->bi_iter.bi_bvec_done;
++	u64 remaining = blk_rq_payload_bytes(req);
++	unsigned int i;
++
++	*mapped = 0;
++	if (!vec)
++		return nvme_pci_dmabuf_sgl_range(map, pos, remaining, sg_list,
++						 mapped, entries);
++
++	for (i = 0; i < vec->nr && remaining; i++) {
++		u64 off = (unsigned long)vec->iov[i].iov_base;
++		u64 len = vec->iov[i].iov_len;
+ 
+-			nents++;
+-			sg_len -= chunk;
+-			remaining -= chunk;
+-		} while (sg_len && remaining);
++		if (pos >= len) {
++			pos -= len;
++			continue;
++		}
++		off += pos;
++		len = min(len - pos, remaining);
++		pos = 0;
++
++		if (!nvme_pci_dmabuf_sgl_range(map, off, len, sg_list, mapped,
++					       entries))
++			return false;
++		remaining -= len;
+ 	}
+ 
+-	if (unlikely(remaining))
+-		return 0;
++	return !remaining;
++}
+ 
++static unsigned int nvme_pci_dmabuf_sgl_nents(struct request *req)
++{
++	unsigned int nents;
++
++	if (!nvme_pci_dmabuf_sgl_walk(req, NULL, &nents, 0))
++		return 0;
+ 	return nents;
+ }
+ 
+@@ -1282,22 +1339,17 @@ static blk_status_t nvme_rq_setup_dmabuf_sgl(struct request *req,
+ 		struct nvme_queue *nvmeq, unsigned int entries)
+ {
+ 	struct nvme_iod *iod = blk_mq_rq_to_pdu(req);
+-	struct nvme_dmabuf_map *map = nvme_req_to_map(req);
+-	size_t length = blk_rq_payload_bytes(req);
+ 	struct nvme_sgl_desc *sg_list = &iod->cmd.common.dptr.sgl;
+-	size_t offset = req->bio->bi_iter.bi_bvec_done;
+ 	bool pooled = entries > 1;
+ 	dma_addr_t sgl_dma = 0;
+-	unsigned int mapped = 0;
+-	unsigned long tmp;
+-	struct scatterlist *sg;
+-	size_t remaining = length;
++	unsigned int mapped;
+ 
+-	if (!entries)
++	/* One segment of descriptors is all this path builds. */
++	if (!entries || entries > NVME_CTRL_PAGE_SIZE / sizeof(*sg_list))
+ 		return BLK_STS_IOERR;
+ 
+ 	iod->cmd.common.flags = NVME_CMD_SGL_METABUF;
+-	iod->total_len = length;
++	iod->total_len = blk_rq_payload_bytes(req);
+ 
+ 	/* entries == 1 fits in the inline descriptor; more needs a pool. */
+ 	if (pooled) {
+@@ -1311,35 +1363,8 @@ static blk_status_t nvme_rq_setup_dmabuf_sgl(struct request *req,
+ 		iod->descriptors[iod->nr_descriptors++] = sg_list;
+ 	}
+ 
+-	for_each_sgtable_dma_sg(map->sgt, sg, tmp) {
+-		size_t sg_len = sg_dma_len(sg);
+-		dma_addr_t addr = sg_dma_address(sg);
+-
+-		if (!remaining)
+-			break;
+-		if (offset >= sg_len) {
+-			offset -= sg_len;
+-			continue;
+-		}
+-
+-		addr += offset;
+-		sg_len -= offset;
+-		offset = 0;
+-
+-		do {
+-			u32 chunk = min_t(size_t, remaining, sg_len);
+-
+-			if (WARN_ON_ONCE(mapped == entries))
+-				goto err_free;
+-			nvme_pci_sgl_set_data(&sg_list[mapped++], addr, chunk);
+-
+-			addr += chunk;
+-			sg_len -= chunk;
+-			remaining -= chunk;
+-		} while (sg_len && remaining);
+-	}
+-
+-	if (unlikely(remaining))
++	if (!nvme_pci_dmabuf_sgl_walk(req, sg_list, &mapped, entries) ||
++	    mapped != entries)
+ 		goto err_free;
+ 
+ 	if (pooled)
+@@ -1357,15 +1382,18 @@ static blk_status_t nvme_rq_setup_dmabuf_sgl(struct request *req,
+ static blk_status_t nvme_rq_setup_dmabuf(struct request *req,
+ 		struct nvme_queue *nvmeq, enum nvme_use_sgl use_sgl)
+ {
++	bool vectored = req->bio->bi_dmabuf_vec;
+ 	unsigned int entries;
+ 	size_t avg_seg;
+ 
++	/* PRPs cannot describe ranges that start and end inside a page. */
+ 	if (use_sgl == SGL_UNSUPPORTED)
+-		return nvme_rq_setup_dmabuf_map(req, nvmeq);
++		return vectored ? BLK_STS_NOTSUPP :
++			nvme_rq_setup_dmabuf_map(req, nvmeq);
+ 
+ 	entries = nvme_pci_dmabuf_sgl_nents(req);
+ 
+-	if (use_sgl == SGL_FORCED)
++	if (vectored || use_sgl == SGL_FORCED)
+ 		return nvme_rq_setup_dmabuf_sgl(req, nvmeq, entries);
+ 
+ 	avg_seg = entries ?
+diff --git a/include/linux/blk_types.h b/include/linux/blk_types.h
+index d605e3171..136202ba6 100644
+--- a/include/linux/blk_types.h
++++ b/include/linux/blk_types.h
+@@ -20,6 +20,7 @@ struct io_context;
+ struct cgroup_subsys_state;
+ typedef void (bio_end_io_t) (struct bio *);
+ struct bio_crypt_ctx;
++struct dma_buf_io_vec;
+ 
+ /*
+  * The basic unit of block I/O is a sector. It is used in a number of contexts
+@@ -238,6 +239,11 @@ struct bio {
+ 		/* Driver specific dma map, valid IFF REQ_DMABUF is set */
+ 		struct dma_buf_io_map	*bi_dmabuf_map;
+ 	};
++	/*
++	 * Ranges of a vectored dma-buf I/O, valid IFF REQ_DMABUF is set. When
++	 * not NULL, bi_iter counts bytes into their concatenation.
++	 */
++	const struct dma_buf_io_vec	*bi_dmabuf_vec;
+ 
+ 	struct bvec_iter	bi_iter;
+ 
+diff --git a/include/linux/io_uring_types.h b/include/linux/io_uring_types.h
+index 97b78ece7..1be148b15 100644
+--- a/include/linux/io_uring_types.h
++++ b/include/linux/io_uring_types.h
+@@ -1,6 +1,7 @@
+ #ifndef IO_URING_TYPES_H
+ #define IO_URING_TYPES_H
+ 
++#include <linux/uio.h>
+ #include <linux/blkdev.h>
+ #include <linux/hashtable.h>
+ #include <linux/task_work.h>
+@@ -168,6 +169,8 @@ struct iou_vec {
+ 		struct bio_vec	*bvec;
+ 	};
+ 	unsigned		nr; /* number of struct iovec it can hold */
++	/* ranges of a vectored I/O on a dma-buf registered buffer */
++	struct dma_buf_io_vec	dmabuf;
+ };
+ 
+ struct io_uring {
+diff --git a/include/linux/uio.h b/include/linux/uio.h
+index 638c1116e..04deeb6e5 100644
+--- a/include/linux/uio.h
++++ b/include/linux/uio.h
+@@ -42,6 +42,18 @@ struct iov_iter_state {
+ 	unsigned long nr_segs;
+ };
+ 
++/*
++ * A vectored dma-buf I/O. The payload is the concatenation of @nr byte ranges
++ * of the dma-buf, each given as { iov_base = offset into the dma-buf, iov_len }.
++ * Iterator and bio positions then count bytes into that concatenation, so
++ * the block layer advances and splits it as it does a single range; only the
++ * driver building the device's data pointer needs the ranges.
++ */
++struct dma_buf_io_vec {
++	const struct iovec	*iov;
++	unsigned int		nr;
++};
++
+ struct iov_iter {
+ 	u8 iter_type;
+ 	bool nofault;
+@@ -82,6 +94,8 @@ struct iov_iter {
+ 		unsigned long nr_segs;
+ 		u8 folioq_slot;
+ 		loff_t xarray_start;
++		/* ITER_DMABUF_MAP: the ranges of a vectored I/O, or NULL */
++		const struct dma_buf_io_vec *dmabuf_vec;
+ 	};
+ };
+ 
+@@ -308,6 +322,9 @@ void iov_iter_folio_queue(struct iov_iter *i, unsigned int direction,
+ 			  unsigned int first_slot, unsigned int offset, size_t count);
+ void iov_iter_xarray(struct iov_iter *i, unsigned int direction, struct xarray *xarray,
+ 		     loff_t start, size_t count);
++void iov_iter_dmabuf_map_vec(struct iov_iter *i, unsigned int direction,
++			     struct dma_buf_io_map *map,
++			     const struct dma_buf_io_vec *vec, size_t count);
+ void iov_iter_dmabuf_map(struct iov_iter *i, unsigned int direction,
+ 			struct dma_buf_io_map *map,
+ 			loff_t off, size_t count);
+diff --git a/io_uring/dma-buf.h b/io_uring/dma-buf.h
+index a876a9e5e..87e1b0841 100644
+--- a/io_uring/dma-buf.h
++++ b/io_uring/dma-buf.h
+@@ -64,6 +64,48 @@ static inline int io_import_dmabuf_map(struct io_kiocb *req,
+ 	return 0;
+ }
+ 
++/*
++ * Import the ranges of a vectored request: each iovec names bytes of the
++ * dma-buf, iov_base being the offset into it. They are used as they are, so
++ * they have to outlive the I/O, which @vec does.
++ */
++static inline int io_import_dmabuf_map_vec(struct io_kiocb *req, int ddir,
++					   struct iov_iter *iter,
++					   struct io_mapped_ubuf *imu,
++					   struct iou_vec *vec,
++					   const struct iovec *iov,
++					   unsigned nr_iovs)
++{
++	struct io_buf_dma *bd = imu->priv;
++	size_t total = 0;
++	unsigned i;
++
++	if (!IS_ENABLED(CONFIG_DMA_SHARED_BUFFER))
++		return -EOPNOTSUPP;
++	if (req->file != bd->target_file)
++		return -EBADF;
++
++	for (i = 0; i < nr_iovs; i++) {
++		u64 off = (unsigned long)iov[i].iov_base;
++		u64 len = iov[i].iov_len;
++		u64 end;
++
++		if (!len || check_add_overflow(off, len, &end) ||
++		    end > imu->len)
++			return -EFAULT;
++		if (check_add_overflow(total, (size_t)len, &total))
++			return -EOVERFLOW;
++	}
++	if (total > MAX_RW_COUNT)
++		return -EINVAL;
++
++	vec->dmabuf.iov = iov;
++	vec->dmabuf.nr = nr_iovs;
++	req->flags |= REQ_F_DMABUF;
++	iov_iter_dmabuf_map_vec(iter, ddir, NULL, &vec->dmabuf, total);
++	return 0;
++}
++
+ static inline int io_register_dmabuf(struct io_ring_ctx *ctx,
+ 			struct io_uring_regbuf_desc *desc,
+ 			struct io_mapped_ubuf *imu)
+diff --git a/io_uring/opdef.c b/io_uring/opdef.c
+index cf3aa2242..0f0317930 100644
+--- a/io_uring/opdef.c
++++ b/io_uring/opdef.c
+@@ -554,7 +554,7 @@ const struct io_issue_def io_issue_defs[] = {
+ 		.vectored		= 1,
+ 		.async_size		= sizeof(struct io_async_rw),
+ 		.prep			= io_prep_readv_fixed,
+-		.issue			= io_read,
++		.issue			= io_readv_fixed,
+ 	},
+ 	[IORING_OP_WRITEV_FIXED] = {
+ 		.needs_file		= 1,
+@@ -568,7 +568,7 @@ const struct io_issue_def io_issue_defs[] = {
+ 		.vectored		= 1,
+ 		.async_size		= sizeof(struct io_async_rw),
+ 		.prep			= io_prep_writev_fixed,
+-		.issue			= io_write,
++		.issue			= io_writev_fixed,
+ 	},
+ 	[IORING_OP_PIPE] = {
+ 		.prep			= io_pipe_prep,
+diff --git a/io_uring/rsrc.c b/io_uring/rsrc.c
+index 1efb92eb7..41435d7bf 100644
+--- a/io_uring/rsrc.c
++++ b/io_uring/rsrc.c
+@@ -1728,7 +1728,10 @@ int __io_import_reg_vec(int ddir, struct iov_iter *iter,
+ 	iov = vec->iovec + iovec_off;
+ 
+ 	if (imu->flags & IO_REGBUF_F_DMABUF) {
+-		return -EOPNOTSUPP;
++		if (!(import_flags & IO_REGBUF_IMPORT_ALLOW_DMABUF))
++			return -EOPNOTSUPP;
++		return io_import_dmabuf_map_vec(req, ddir, iter, imu, vec, iov,
++						nr_iovs);
+ 	} else if (imu->flags & IO_REGBUF_F_KBUF) {
+ 		int ret = io_kern_bvec_size(iov, nr_iovs, imu, &nr_segs);
+ 
+diff --git a/io_uring/rw.c b/io_uring/rw.c
+index 94b05afb4..6906a35f1 100644
+--- a/io_uring/rw.c
++++ b/io_uring/rw.c
+@@ -410,8 +410,9 @@ static int io_rw_import_reg_vec(struct io_kiocb *req,
+ 	unsigned uvec_segs = rw->len;
+ 	int ret;
+ 
+-	ret = io_import_reg_vec(ddir, &io->iter, req, &io->vec,
+-				uvec_segs, issue_flags);
++	ret = __io_import_reg_vec(ddir, &io->iter, req, &io->vec,
++				  uvec_segs, issue_flags,
++				  IO_REGBUF_IMPORT_ALLOW_DMABUF);
+ 	if (unlikely(ret))
+ 		return ret;
+ 	iov_iter_save_state(&io->iter, &io->iter_state);
+@@ -419,6 +420,24 @@ static int io_rw_import_reg_vec(struct io_kiocb *req,
+ 	return 0;
+ }
+ 
++/*
++ * A dma-buf registered buffer needs its map attached on every issue, as
++ * io_init_rw_fixed() does for the non-vectored opcodes.
++ */
++static int io_init_rw_fixed_vec(struct io_kiocb *req, unsigned int issue_flags,
++				int ddir)
++{
++	struct io_async_rw *io = req->async_data;
++	int ret;
++
++	if (req->flags & REQ_F_IMPORT_BUFFER) {
++		ret = io_rw_import_reg_vec(req, io, ddir, issue_flags);
++		if (unlikely(ret))
++			return ret;
++	}
++	return io_attach_dmabuf_map(req, &io->iter, issue_flags);
++}
++
+ static int io_rw_prep_reg_vec(struct io_kiocb *req)
+ {
+ 	struct io_rw *rw = io_kiocb_to_cmd(req, struct io_rw);
+@@ -1265,6 +1284,34 @@ int io_write_fixed(struct io_kiocb *req, unsigned int issue_flags)
+ 
+ }
+ 
++int io_readv_fixed(struct io_kiocb *req, unsigned int issue_flags)
++{
++	int ret;
++
++	ret = io_init_rw_fixed_vec(req, issue_flags, ITER_DEST);
++	if (unlikely(ret))
++		return ret;
++
++	ret = io_read(req, issue_flags);
++	if (ret != -EIOCBQUEUED)
++		io_detach_dmabuf_map(req);
++	return ret;
++}
++
++int io_writev_fixed(struct io_kiocb *req, unsigned int issue_flags)
++{
++	int ret;
++
++	ret = io_init_rw_fixed_vec(req, issue_flags, ITER_SOURCE);
++	if (unlikely(ret))
++		return ret;
++
++	ret = io_write(req, issue_flags);
++	if (ret != -EIOCBQUEUED)
++		io_detach_dmabuf_map(req);
++	return ret;
++}
++
+ void io_rw_fail(struct io_kiocb *req)
+ {
+ 	int res;
+diff --git a/io_uring/rw.h b/io_uring/rw.h
+index 9bd7fbf70..4ffeaaa7b 100644
+--- a/io_uring/rw.h
++++ b/io_uring/rw.h
+@@ -43,6 +43,8 @@ int io_prep_write(struct io_kiocb *req, const struct io_uring_sqe *sqe);
+ int io_read(struct io_kiocb *req, unsigned int issue_flags);
+ int io_write(struct io_kiocb *req, unsigned int issue_flags);
+ int io_read_fixed(struct io_kiocb *req, unsigned int issue_flags);
++int io_readv_fixed(struct io_kiocb *req, unsigned int issue_flags);
++int io_writev_fixed(struct io_kiocb *req, unsigned int issue_flags);
+ int io_write_fixed(struct io_kiocb *req, unsigned int issue_flags);
+ void io_readv_writev_cleanup(struct io_kiocb *req);
+ void io_rw_fail(struct io_kiocb *req);
+diff --git a/lib/iov_iter.c b/lib/iov_iter.c
+index 4eddeaf1a..e586ad176 100644
+--- a/lib/iov_iter.c
++++ b/lib/iov_iter.c
+@@ -791,6 +791,21 @@ void iov_iter_dmabuf_map(struct iov_iter *i, unsigned int direction,
+ 	};
+ }
+ 
++void iov_iter_dmabuf_map_vec(struct iov_iter *i, unsigned int direction,
++			     struct dma_buf_io_map *map,
++			     const struct dma_buf_io_vec *vec, size_t count)
++{
++	WARN_ON(direction & ~(READ | WRITE));
++	*i = (struct iov_iter){
++		.iter_type = ITER_DMABUF_MAP,
++		.data_source = direction,
++		.dmabuf_map = map,
++		.count = count,
++		.iov_offset = 0,
++		.dmabuf_vec = vec,
++	};
++}
++
+ /**
+  * iov_iter_discard - Initialise an I/O iterator that discards data
+  * @i: The iterator to initialise.
+diff --git a/vm-lsmod b/vm-lsmod
+new file mode 100644
+index 000000000..250a5c3bc
+--- /dev/null
++++ b/vm-lsmod
+@@ -0,0 +1,92 @@
++Module                  Size  Used by
++amdgpu              22855680  0
++amddrm_ttm_helper      12288  1 amdgpu
++amdttm                167936  2 amdgpu,amddrm_ttm_helper
++amdxcp                 12288  1 amdgpu
++amddrm_suballoc_helper    24576  1 amdgpu
++amddrm_exec            16384  1 amdgpu
++drm_panel_backlight_quirks    12288  1 amdgpu
++amd_sched              73728  1 amdgpu
++amdkcl                 40960  4 amd_sched,amdttm,amddrm_exec,amdgpu
++amddrm_buddy           36864  1 amdgpu
++drm_ttm_helper         20480  1 amdgpu
++ttm                   163840  1 drm_ttm_helper
++drm_display_helper    323584  1 amdgpu
++cec                   106496  2 drm_display_helper,amdgpu
++rc_core                81920  1 cec
++i2c_algo_bit           20480  1 amdgpu
++video                  81920  1 amdgpu
++wmi                    36864  1 video
++9p                     81920  1
++qrtr                   53248  2
++cfg80211             1613824  0
++binfmt_misc            24576  1
++nls_iso8859_1          12288  1
++rpcrdma               450560  0
++ib_iser                57344  0
++libiscsi               81920  1 ib_iser
++scsi_transport_iscsi   180224  2 ib_iser,libiscsi
++rdma_ucm               40960  0
++rdma_cm               159744  3 rpcrdma,ib_iser,rdma_ucm
++iw_cm                  65536  1 rdma_cm
++sunrpc                884736  2 rpcrdma,amdgpu
++ib_uverbs             159744  1 rdma_ucm
++ib_cm                 151552  1 rdma_cm
++ib_uverbs_support      40960  1 ib_uverbs
++ppdev                  24576  0
++9pnet_virtio           24576  1
++intel_rapl_msr         24576  0
++intel_rapl_common      57344  1 intel_rapl_msr
++9pnet                 106496  2 9p,9pnet_virtio
++i2c_i801               36864  0
++i2c_smbus              20480  1 i2c_i801
++parport_pc             53248  0
++i2c_mux                20480  1 i2c_i801
++netfs                 626688  2 9p,9pnet
++parport                81920  2 parport_pc,ppdev
++lpc_ich                32768  0
++input_leds             12288  0
++joydev                 32768  0
++mac_hid                12288  0
++sch_fq_codel           28672  6
++ionic_rdma            131072  0
++ib_core               622592  10 rdma_cm,rpcrdma,ionic_rdma,iw_cm,ib_iser,ib_uverbs_support,rdma_ucm,ib_uverbs,ib_cm
++ionic                 233472  1 ionic_rdma
++sdxi_char              32768  0
++msr                    12288  0
++nvme_fabrics           36864  0
++efi_pstore             12288  0
++dmi_sysfs              28672  0
++qemu_fw_cfg            24576  0
++virtiofs               40960  0
++vmw_vsock_virtio_transport    20480  0
++vmw_vsock_virtio_transport_common    65536  1 vmw_vsock_virtio_transport
++vsock                  73728  2 vmw_vsock_virtio_transport_common,vmw_vsock_virtio_transport
++autofs4                61440  2
++btrfs                2469888  0
++libblake2b             20480  1 btrfs
++raid10                 77824  0
++raid456               208896  0
++async_raid6_recov      24576  1 raid456
++async_memcpy           16384  2 raid456,async_raid6_recov
++async_pq               20480  2 raid456,async_raid6_recov
++async_xor              16384  3 async_pq,raid456,async_raid6_recov
++async_tx               16384  5 async_pq,async_memcpy,async_xor,raid456,async_raid6_recov
++raid6_pq              131072  4 async_pq,btrfs,raid456,async_raid6_recov
++xor                    32768  2 async_xor,btrfs
++raid1                  61440  0
++raid0                  24576  0
++linear                 16384  0
++nvme                   69632  0
++psmouse               225280  0
++ahci                   57344  0
++nvme_core             258048  2 nvme,nvme_fabrics
++serio_raw              20480  0
++libahci                61440  1 ahci
++nvme_keyring           20480  2 nvme_core,nvme_fabrics
++vga16fb                45056  0
++nvme_auth              32768  1 nvme_core
++bochs                  24576  0
++vgastate               24576  1 vga16fb
++aesni_intel            94208  0
++gf128mul               16384  1 aesni_intel
