@@ -23,7 +23,7 @@ fix that this directory carries.
 | One NVMe command, many KV blocks? | Yes, with the kernel patch in `kernel/`: `READV_FIXED`/`WRITEV_FIXED` on a dma-buf registered buffer become one command with an SGL data descriptor per block. |
 | Does QEMU's emulated NVMe support SGLs? | Yes: data block, segment and last-segment descriptors, byte granular (`SGLS=0x80001`). No bit bucket. A multi-descriptor SGL into VRAM needed the fix in `qemu/`. |
 | Does SPDK's vfio-user NVMe? | Yes, unmodified: up to 28 descriptors a command went straight into VRAM (`SGLS=0x2`, dword aligned). No bit bucket either. |
-| Does any of it fit LMCache as it is? | The first step does: `lmcache/iouring_dmabuf.py` is a GDS backend for LMCache v0.5.8 on this path, loaded by LMCache's own backend loader and passing against the raw namespace and an XFS slab file. It has not been run in a serving stack. |
+| Is it in LMCache? | As a patch, `patches/lmcache/18-lmcache-iouring-dmabuf-nvme-direct.patch`: a GDS backend on this path and a transfer path that moves chunks straight between the slab and vLLM's KV blocks. The backend passes its test through LMCache's own loader. The transfer path, and everything under a running `lmcache server` and vLLM, is written and not yet run. |
 | NVMe-oF? | Not with this kernel path, which only teaches `nvme-pci`. See [NVMe-oF](#nvme-of). RDMA itself does the same job with SGE lists, shown here by `kv_rdma`. |
 
 The full matrix, from `run-all.sh` in the guest:
@@ -272,12 +272,10 @@ qemu-minimal.
 
 To run the LMCache backend's test there as well, the guest needs a Python
 with PyTorch (the CPU build is enough) and an LMCache v0.5.8 source tree with
-the backend copied in:
+this repository's `patches/lmcache` applied:
 
 ```bash
-cp /opt/kvsgl/lmcache/iouring_dmabuf.py <lmcache tree>/lmcache/v1/gpu_connector/gds_backends/
 sudo env PYTHONPATH=<lmcache tree> LD_LIBRARY_PATH=/opt/rocm/lib \
-    LMCACHE_KVSGL_RING_LIB=/opt/kvsgl/build/libkvsgl_ring.so \
     <venv>/bin/python /opt/kvsgl/lmcache/test_backend.py /dev/nvme1n1
 ```
 
@@ -293,33 +291,42 @@ missing, in the versions this repository pins (vLLM v0.34.0, LMCache v0.5.8):
 | --- | --- |
 | vLLM KV cache exportable as an fd on ROCm | There: the extensible KV cache with `lmcache.mp.use_vmm_api=true`, kept on ROCm by `patches/vllm/02-vllm-rocm-extensible-kv-fd-exporter.patch`. |
 | fd from vLLM to the LMCache server | There: `fd_channel.py`, `SCM_RIGHTS`, keyed by export id. The micro-test uses its framing. |
-| The server keeping the fd | Missing. `VmmCudaIPCWrapper._import_and_map()` imports the fd with `hipMemImportFromShareableHandle` and closes it. The direct path needs a duplicate kept for the life of the registration. |
+| The server keeping the fd | Upstream closes it once `VmmCudaIPCWrapper._import_and_map()` has imported it. The patch keeps a duplicate on ROCm, registered against the range the server maps (`platform/kv_dmabuf.py`), and drops it when the mapping goes away. |
 | Is that fd a dma-buf the block layer accepts? | Yes, on the emulated GPU with ROCm 10.2: `kv_exporter --vmm` exports with `hipMemExportToShareableHandle` and both NVMe and RDMA take the fd. An extensible KV cache is several such allocations mapped into one range, so several fds, each registered and addressed on its own; the micro-test uses one. |
 | NVMe to GPU memory in LMCache | There, as GDS: `gds_backends/` (`hipfile`, `ugds`, ...) read a slab into a *staging* tensor the server owns, and a GPU copy then scatters staging into the KV blocks (`object_group_transfer/nvme_dma.py`, then the block transfer). |
-| NVMe straight into the KV blocks | Missing; this is the PoC. A transfer engine that, for a chunk, computes each block's `(offset, length)` in vLLM's allocation and issues one vectored request against the slab, in place of the staging read plus the scatter copy. |
+| NVMe straight into the KV blocks | Missing upstream; the patch adds it (`object_group_transfer/nvme_direct.py`). For a chunk it computes each block's `(offset, length)` in vLLM's allocation and issues one vectored request against the slab, in place of the staging read plus the scatter copy. |
 
-So there are two steps in LMCache.
+The patch, `patches/lmcache/18-lmcache-iouring-dmabuf-nvme-direct.patch`,
+is built into the LMCache wheel and image with the rest of `patches/lmcache`.
+It does two things, both off unless asked for.
 
-**A GDS backend on `io_uring` dma-buf buffers** is small and independent of
-SGLs. [`lmcache/iouring_dmabuf.py`](lmcache/iouring_dmabuf.py) is one, written
-against v0.5.8's `gds_backends` interface: it exports a registered staging
-tensor with `hsa_amd_portable_export_dmabuf`, registers the fd in a ring slot
-on first use against the slab, and serves `read_async`/`write_async` with
+**A GDS backend on `io_uring` dma-buf buffers**, `iouring_dmabuf`
+(`--gds-l1-backend`, or `GDS_L1_BACKEND` for the compose stack). It is small
+and independent of SGLs: it exports a registered staging tensor with
+`hsa_amd_portable_export_dmabuf`, registers the fd in a ring slot on first use
+against the slab, and serves `read_async`/`write_async` with
 `READ_FIXED`/`WRITE_FIXED`. The slab is a directory on XFS, as for hipFile, or
 a raw block device, as for uGDS, and no vendor file library or driver is
-involved. It needs only the backported series. The `io_uring` calls are in a
-small C shim, [`lmcache/kvsgl_ring.c`](lmcache/kvsgl_ring.c), which `ctypes`
-loads.
+involved. It needs only the backported series. The `io_uring` calls are made
+through raw system calls from Python, so there is nothing to compile.
 
-**Loading straight into the KV blocks** is the PoC proper. The backend's
-handle has `readv_async` and `writev_async` for it: one slab extent and a
-list of `(offset, size)` ranges in one registered buffer, which the vectored
-kernel patch turns into one command. What remains is the transfer engine that
-uses them, in place of the staging read plus the scatter copy: for a chunk,
-compute each block's range in vLLM's allocation, register the kept fd rather
-than a staging tensor's, and issue the request. The on-disk chunk then has to
-be exactly the concatenation of the ranges, since nothing can be skipped on
-the way in.
+**Loading straight into the KV blocks**, with `LMCACHE_NVME_DIRECT_KV=1`. A
+run of slab-backed chunks is planned as vectored requests, one slab extent and
+a list of `(offset, size)` ranges in the engine's dma-buf, which the vectored
+kernel patch turns into one command per transfer-size limit. It takes the same
+KV layouts as LMCache's direct host copy, where a paged block is one
+contiguous run per layer, and anything it cannot take is left to the staged
+path: a chunk a retrieve only partly writes, a sliding-window group, a chunk
+that is not whole slab blocks, and every chunk after the kernel or the device
+has refused one. Its counters are in the server's `/status` under
+`nvme_direct`.
+
+The dma-buf of the KV memory has to come from the engine. The server cannot
+make one for memory it attached over legacy HIP IPC:
+`hsa_amd_portable_export_dmabuf` on such a mapping crashes the ROCm 10.2
+runtime rather than refusing. So the direct path needs
+`lmcache.mp.use_vmm_api=true` (`LMCACHE_USE_VMM_API=true`), where vLLM hands
+the fd over, and does nothing without it.
 
 [`lmcache/test_backend.py`](lmcache/test_backend.py) drives the backend in
 the guest through `create_backend("iouring_dmabuf")`, LMCache's own loader,
@@ -328,26 +335,36 @@ directions from outside the backend:
 
 ```text
   PASS: LMCache's loader lists the backend
-  slab /dev/nvme1n1, block size 512
+  slab /dev/nvme0n1, block size 512
   PASS: write_async: 1 MiB of GPU memory is in the slab at its offset
   PASS: read_async: 1 MiB of the slab is in GPU memory at its offset
   PASS: write_async: 13192 bytes, with a partial last block
   PASS: read_async: 13192 bytes, with a partial last block
-  PASS: readv_async: 64 ranges of 5000 bytes in their places, nothing between them touched
-  PASS: writev_async: 64 ranges of 5000 bytes gathered in order
+  PASS: readv_dmabuf: 64 ranges of 5000 bytes in their places, nothing between them touched
+  PASS: writev_dmabuf: 64 ranges of 5000 bytes gathered in order
 ALL PASS
 ```
-
-and the same against a slab file on XFS, where the block size is 4096 and the
-vectored case is 128 ranges of 5120 bytes.
 
 What that test is not: the guest has no ROCm PyTorch, so the "tensor" is a
 `hipMalloc` allocation behind the four attributes a backend reads, and PyTorch
 is the CPU build with `torch.version.hip` set to get past the backend's
-environment check. Nothing has run under `lmcache server` or against vLLM;
-that needs a real GPU. Two things the backend gives up that a real one should
-not: every transfer waits for its stream and for the device before returning,
-and a transfer that is not whole blocks moves its tail through host memory.
+environment check. It does not reach the transfer path, which needs LMCache's
+native extension and a registered KV cache.
+
+**Not yet run:** the transfer path, and the whole of it under `lmcache server`
+and vLLM. [`stack/`](stack/) has what that run will use, a small real model on
+the emulated GPU with LMCache and vLLM installed from this repository's
+wheels: `run-native.sh` starts the two in one of three modes (DRAM L1, the
+slab through staging, the slab direct) and `kv_direct_test.py` sends prompts
+cold, drops vLLM's prefix cache, sends them again and requires the completions
+to match token for token. `run-reset-test.sh` runs the repository's own
+`vllm-reset-test` in the guest's Docker instead. The published `:gfx1250`
+images are older than the pins and predate the code the patch touches, so
+either needs a build at the pins first.
+
+Two things the backend gives up that a real one should not: every transfer
+waits for its stream and for the device before returning, and a transfer that
+is not whole blocks moves its tail through host memory.
 
 ## Limits
 
@@ -378,8 +395,7 @@ and a transfer that is not whole blocks moves its tail through host memory.
 | `kv_rdma.cpp` | LMCache stand-in for RDMA: dma-buf memory region, SGE lists |
 | `run-test.sh`, `run-all.sh` | one case, and the matrix, inside the guest |
 | `guest-setup.sh`, `guest-boot-kernel.sh` | guest preparation after a boot, and choosing the kernel to boot |
-| `lmcache/iouring_dmabuf.py` | LMCache GDS backend on `io_uring` dma-buf buffers, with vectored reads and writes |
-| `lmcache/kvsgl_ring.c` | the `io_uring` calls the backend makes, as a shared library |
-| `lmcache/test_backend.py` | the backend's test, run in the guest |
+| `lmcache/test_backend.py` | test of the patch's GDS backend, run in the guest |
+| `stack/` | the full-stack run: LMCache and vLLM in the guest, and the KV round-trip test |
 | `fleet-overlay.xml` | the `qemu-tool` fleet: GPU, NIC, QEMU NVMe, SPDK NVMe |
 | `kernel/`, `qemu/` | the two patches |

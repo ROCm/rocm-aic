@@ -7,7 +7,7 @@ BUILD    ?= build
 # rdma-core, where it is installed from source.
 RDMA     ?= /usr/local
 
-all: $(BUILD)/kv_exporter $(BUILD)/kv_io $(BUILD)/kv_rdma $(BUILD)/libkvsgl_ring.so
+all: $(BUILD)/kv_exporter $(BUILD)/kv_io $(BUILD)/kv_rdma
 
 $(BUILD):
 	mkdir -p $@
@@ -20,9 +20,6 @@ $(BUILD)/kv_io: kv_io.cpp kvsgl.h | $(BUILD)
 
 $(BUILD)/kv_rdma: kv_rdma.cpp kvsgl.h | $(BUILD)
 	g++ $(CXXFLAGS) -I$(RDMA)/include $< -L$(RDMA)/lib -Wl,-rpath,$(RDMA)/lib -libverbs -o $@
-
-$(BUILD)/libkvsgl_ring.so: lmcache/kvsgl_ring.c | $(BUILD)
-	gcc -O2 -Wall -shared -fPIC $< -luring -o $@
 
 clean:
 	$(RM) -r $(BUILD)

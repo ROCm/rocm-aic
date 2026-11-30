@@ -1,11 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Drive the iouring_dmabuf backend through LMCache's own backend loader.
 
-Run in the guest, against an LMCache source tree with ``iouring_dmabuf.py``
-copied into its ``gds_backends`` package:
+Run in the guest, against an LMCache v0.5.8 source tree with the repository's
+``patches/lmcache`` applied, which is where the backend lives:
 
-    PYTHONPATH=<lmcache tree> LMCACHE_KVSGL_RING_LIB=<libkvsgl_ring.so> \
-        python test_backend.py /dev/nvme1n1        # or a directory on XFS
+    PYTHONPATH=<lmcache tree> python test_backend.py /dev/nvme1n1   # or a directory on XFS
 
 The guest has no ROCm PyTorch, and the backend does not need one: it takes a
 base pointer and a size from the tensor and does the rest with the ROCm
@@ -127,7 +126,7 @@ def main(target: str) -> int:
     )
     backend = create_backend("iouring_dmabuf")
     slab = backend.open_slab(target, SLAB_BYTES, True)
-    print(f"  slab {slab.path}, block size {slab._block_size}")
+    print(f"  slab {slab.path}, block size {slab.block_size}")
     host = HostIO(slab.path)
 
     buf = DeviceBuffer(BUF_BYTES)
@@ -172,33 +171,37 @@ def main(target: str) -> int:
 
     # One slab extent scattered into, and gathered from, 64 ranges that are
     # neither adjacent nor block sized: the blocks of one KV chunk.
-    piece = 5000 if slab._block_size == 512 else 5120
-    count = 64 if slab._block_size == 512 else 128
+    piece = 5000 if slab.block_size == 512 else 5120
+    count = 64 if slab.block_size == 512 else 128
     ranges = [(MIB + i * 20480 + 8, piece) for i in range(count)]
     total = piece * count
+    # The vectored calls take any dma-buf, by offsets into it: here the
+    # registered buffer's own, as the direct path passes the engine's.
+    region = backend.region(base)
+    dmabuf_ranges = [(region.offset + offset, size) for offset, size in ranges]
     try:
         background = pattern(5, 4 * MIB)
         buf.put(MIB, background)
         data = pattern(6, total)
         host.write(32 * MIB, data)
-        sub = slab.readv_async(base, ranges, 32 * MIB, 0)
+        done = slab.readv_dmabuf("kv", region.fd, dmabuf_ranges, 32 * MIB, 0)
         after = buf.get(MIB, 4 * MIB)
         expect = bytearray(background)
         for i, (offset, size) in enumerate(ranges):
             expect[offset - MIB : offset - MIB + size] = data[i * piece : (i + 1) * piece]
         ok &= check(
-            f"readv_async: {count} ranges of {piece} bytes in their places, "
+            f"readv_dmabuf: {count} ranges of {piece} bytes in their places, "
             "nothing between them touched",
-            sub.bytes_done == total and after == bytes(expect),
+            done == total and after == bytes(expect),
         )
 
         for i, (offset, size) in enumerate(ranges):
             buf.put(offset, pattern(100 + i, size))
-        sub = slab.writev_async(base, ranges, 40 * MIB, 0)
+        done = slab.writev_dmabuf("kv", region.fd, dmabuf_ranges, 40 * MIB, 0)
         expect_slab = b"".join(pattern(100 + i, piece) for i in range(count))
         ok &= check(
-            f"writev_async: {count} ranges of {piece} bytes gathered in order",
-            sub.bytes_done == total and host.read(40 * MIB, total) == expect_slab,
+            f"writev_dmabuf: {count} ranges of {piece} bytes gathered in order",
+            done == total and host.read(40 * MIB, total) == expect_slab,
         )
     except OSError as error:
         ok &= check(f"vectored IO ({error}): needs the vectored dma-buf kernel", False)
