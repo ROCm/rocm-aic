@@ -23,6 +23,7 @@ ensure-compose:
 # environment, which already carries everything make exports (ROCM_ARCH,
 # AIC_VERSION, IMAGE_TAG) and every knob the user set, so the recipes pass none.
 BUILD_PROGRESS ?= auto
+AIC_BUILDKITD_CONFIG ?= $(REPO_ROOT)/docker/buildkitd.toml
 
 define _bake_preflight
 @test -n "$(ROCM_ARCH)" || { \
@@ -30,7 +31,7 @@ define _bake_preflight
 @if ! docker buildx inspect $(AIC_BUILDX_BUILDER) >/dev/null 2>&1; then \
 	echo "Creating buildx builder $(AIC_BUILDX_BUILDER) (docker-container driver)..."; \
 	docker buildx create --name $(AIC_BUILDX_BUILDER) --driver docker-container \
-		--buildkitd-config "$(REPO_ROOT)/docker/buildkitd.toml" \
+		--buildkitd-config "$(AIC_BUILDKITD_CONFIG)" \
 		--driver-opt env.BUILDKIT_STEP_LOG_MAX_SIZE=-1 \
 		--driver-opt env.BUILDKIT_STEP_LOG_MAX_SPEED=10485760 \
 		--bootstrap; \
