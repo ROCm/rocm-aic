@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   shellcheck:
+    if: github.repository == 'ROCm/rocm-aic'
     name: ShellCheck
     runs-on: ubuntu-24.04
     steps:
@@ -26,6 +27,7 @@ jobs:
             -print0 | xargs -0 -I{} shellcheck -x {}
 
   hadolint:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Hadolint
     runs-on: ubuntu-24.04
     steps:
@@ -39,6 +41,7 @@ jobs:
   # The wheel publishing workflows run only nightly or on a v* tag; resolve
   # their bake build here (no build) so a broken target fails the PR instead.
   wheel-bake:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Wheel bake targets resolve
     runs-on: ubuntu-24.04
     steps:
@@ -52,6 +55,7 @@ jobs:
   # AIC_VERSION literal drifts from VERSION or a Dockerfile grows its own
   # default for an arg bake supplies.
   bake-env:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Bake defaults are the single source
     runs-on: ubuntu-24.04
     steps:
@@ -65,6 +69,7 @@ jobs:
   # the defaults; this fails when a default changed without `make env-docs`, or
   # a variable was added to code with no entry in docs/environment-vars.txt.
   env-reference:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Environment variable reference is in sync
     runs-on: ubuntu-24.04
     steps:
@@ -79,6 +84,7 @@ jobs:
         run: python3 -m unittest -v tests.test_runtime_defaults
 
   htmlhint:
+    if: github.repository == 'ROCm/rocm-aic'
     name: HTMLHint
     runs-on: ubuntu-24.04
     steps:
@@ -91,6 +97,7 @@ jobs:
         run: htmlhint '.github/pages/*.html'
 
   validate-profile-packs:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Validate LLM-Emu profile packs
     runs-on: ubuntu-24.04
     steps:
@@ -119,6 +126,7 @@ jobs:
           python3 "${GITHUB_WORKSPACE}/.github/scripts/validate-profile-packs.py"
 
   grafana-dashboard-lint:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Grafana dashboard lint
     runs-on: ubuntu-24.04
     steps:

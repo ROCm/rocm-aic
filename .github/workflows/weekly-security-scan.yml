@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   security:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Security scan
     # Only the job that uploads SARIF gets write access to code scanning.
     permissions:

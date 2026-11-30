@@ -22,7 +22,7 @@ permissions: {}
 
 jobs:
   smoke-test:
-    if: github.event.workflow_run.conclusion == 'success'
+    if: github.repository == 'ROCm/rocm-aic' && github.event.workflow_run.conclusion == 'success'
     runs-on: [self-hosted, rocm-aic-cicd]
     timeout-minutes: 60
     env:

@@ -29,6 +29,7 @@ permissions:
 
 jobs:
   check-readme-versions:
+    if: github.repository == 'ROCm/rocm-aic'
     name: README version metadata
     runs-on: ubuntu-24.04
 

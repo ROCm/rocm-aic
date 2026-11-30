@@ -75,6 +75,7 @@ permissions:
 
 jobs:
   wheels-test:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Install released gfx1250 wheels and run the rocjitsu probe
     runs-on: ubuntu-24.04
     timeout-minutes: 180

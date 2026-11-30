@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   spellcheck:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Spellcheck
     runs-on: ubuntu-24.04
     steps:

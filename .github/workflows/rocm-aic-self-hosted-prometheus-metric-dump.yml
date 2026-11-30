@@ -32,8 +32,10 @@ jobs:
   prometheus-dump:
     name: Prometheus metric dump + publish
     if: >
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
+      github.repository == 'ROCm/rocm-aic' && (
+        github.event_name == 'workflow_dispatch' ||
+        github.event.workflow_run.conclusion == 'success'
+      )
     runs-on: [self-hosted, rocm-aic-cicd]
     timeout-minutes: 60
     env:
