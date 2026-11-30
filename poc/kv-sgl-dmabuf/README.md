@@ -522,6 +522,78 @@ still takes about half an hour, and a killed engine leaves the emulated GPU
 needing a power cycle. The runs there were stopped in favour of passthrough
 before any mode completed.
 
+## vLLM alone: an offloading spec for NVMe
+
+The same I/O without LMCache in the path. vLLM's `OffloadingConnector` moves
+KV blocks between the GPU and a medium that a *spec*, loaded as a plug-in, provides, and
+hands the spec's worker the device addresses of the blocks. The specs vLLM
+ships put the blocks in pinned host memory and tier out to storage from
+there. [`vllm-nvme/`](vllm-nvme/) is a spec with no host tier: its worker
+exports the KV cache's memory through dma-buf, registers it with `io_uring` against the
+NVMe device and stores and loads blocks with vectored fixed-buffer requests.
+vLLM owns the memory, so there is no fd to pass and no layout to mirror.
+
+It needs no change to vLLM. The spec is loaded out of tree
+(`spec_module_path`), and the index and eviction are `CPUOffloadingSpec`'s,
+with a chunk number meaning a slot on the device where it meant a row of a
+host tensor:
+
+```text
+--kv-transfer-config '{"kv_connector": "NvmeOffloadingConnector",
+  "kv_connector_module_path": "kv_nvme_offload.connector", "kv_role": "kv_both",
+  "kv_connector_extra_config": {"spec_name": "NvmeDmabufOffloadingSpec",
+    "spec_module_path": "kv_nvme_offload.spec", "nvme_path": "/dev/nvme0n1",
+    "nvme_bytes_to_use": 4294967296, "block_size": 256}}'
+```
+
+Where the dma-buf comes from depends on how vLLM allocated the cache:
+
+- **The plain KV cache** (`--no-enable-extensible-kv-cache`) is one ordinary
+  allocation, which `hsa_amd_portable_export_dmabuf` exports by address: one
+  dma-buf whatever the layout, and the stock `OffloadingConnector`.
+- **The extensible KV cache**, vLLM's default, is HIP virtual memory, which
+  that call does not know. The worker looks up the allocation handle behind
+  an address and exports that. vLLM only creates the cache exportable if the
+  connector says it exports fds, and `OffloadingConnector` does not, so
+  `NvmeOffloadingConnector` is a five-line subclass that does.
+
+`vllm-nvme/run-vllm-nvme.sh nvme|cpu` runs vLLM with one medium and
+`kv_offload_test.py`: eight prompts of about 3,700 tokens stored, then five
+rounds of dropping vLLM's prefix cache and sending them again. On the
+passed-through RX 9070 XT:
+
+```text
+  PASS: KV was offloaded (660.6 MB stored)
+  PASS: KV came back from the offloaded copy (3303.0 MB loaded)
+  PASS: every completion is token for token the cold one
+  PASS: token log-probabilities within 2.62e+00 of the cold ones (1.33e-01; vLLM's own prefix cache moves them 1.31e+00)
+  PASS: completions and log-probabilities are those of /var/log/kvsgl-stack/vllm-cpu/offload.json (largest difference 0.00e+00)
+```
+
+It passes with both kinds of KV cache, and the log-probabilities are exactly
+those of vLLM's own `CPUOffloadingSpec` on the same prompts. The layout vLLM
+chose was `LBHNC`, head-major, which the LMCache direct path cannot take:
+here the pages go to the device as they lie in VRAM, so the layout does not
+matter.
+
+Loading 82.6 MB a prompt added 3 to 7 ms to a request, less than any of the
+LMCache paths above, though at that size the measurement is mostly noise.
+Stores ran at 20 MB/s. The cause is not established; the likely one is the
+test rig, where QEMU reads VRAM through a CPU mapping of the BAR to serve a
+write command, and not something a real SSD would show.
+
+What it does not do, being a first cut: more than one worker (tensor or
+pipeline parallelism), pages that are not whole sectors, an index that
+survives a restart, NVMe over fabrics (the kernel path is `nvme-pci` only),
+and it has run on one model and one attention backend.
+
+The worker's I/O is one call, a list of requests each naming a dma-buf,
+ranges in it and a device extent. That is where a NIXL backend would go: vLLM
+already loads NIXL in process for its own connectors, and NIXL's transfer of
+a VRAM descriptor list against a file descriptor list is the same shape. No
+NIXL plugin does dma-buf vectored I/O today; the one this repository builds,
+`AIS_MT`, issues a hipFile call per descriptor.
+
 ## Limits
 
 - **One SGL segment a command.** A request is split at `max_segments` ranges
@@ -561,5 +633,6 @@ before any mode completed.
 | `stack/` | the full-stack run: LMCache and vLLM in the guest, the KV round-trip test and the load-path benchmark |
 | `ipc/ipc_dmabuf_test.py` | the micro-test as two Python processes |
 | `passthrough/` | booting the guest with a real GPU passed through, and preparing it |
+| `vllm-nvme/` | vLLM alone: an out-of-tree offloading spec that stores KV blocks on NVMe from VRAM, its runner and test |
 | `fleet-overlay.xml` | the `qemu-tool` fleet: GPU, NIC, QEMU NVMe, SPDK NVMe |
 | `kernel/`, `qemu/` | the two patches |
