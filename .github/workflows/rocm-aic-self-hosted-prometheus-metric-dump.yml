@@ -19,11 +19,14 @@
 
 name: rocm-aic - Self Hosted - Prometheus Metric Dump
 
+# The nightly workflow_run trigger is disabled: SPUR docker-authz denies the
+# privileged hsa-snoop exporter, so compose up fails every night. Restore it
+# once the stack starts under the authz policy; manual dispatch still works.
 on:
   workflow_dispatch:
-  workflow_run:
-    workflows: ["rocm-aic - Self Hosted - Nightly Dist Build"]
-    types: [completed]
+  # workflow_run:
+  #   workflows: ["rocm-aic - Self Hosted - Nightly Dist Build"]
+  #   types: [completed]
 
 permissions:
   contents: write   # required to push the gh-pages branch
