@@ -53,6 +53,8 @@ env:
   # backend, which needs a dir per target to avoid "ref locked" races).
   AIC_CACHE_REF: ghcr.io/rocm/rocm-aic/aic-cache:gfx1250
   ROCM_ARCH: gfx1250
+  BUILD_JOBS: 2
+  AIC_BUILDKITD_CONFIG: ${{ github.workspace }}/docker/buildkitd-runner.toml
 
 jobs:
   publish:
@@ -75,6 +77,15 @@ jobs:
           docker system prune -af --volumes 2>/dev/null || true
           df -h /
 
+      - name: Add swap
+        run: |
+          sudo fallocate -l 16G /swapfile-aic
+          sudo chmod 600 /swapfile-aic
+          sudo mkswap /swapfile-aic
+          sudo swapon /swapfile-aic
+          nproc
+          free -h
+
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -86,7 +97,6 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver: docker-container
-          install: true
 
       - name: Show the resolved build graph
         run: |
