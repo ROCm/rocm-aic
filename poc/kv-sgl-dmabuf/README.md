@@ -436,10 +436,44 @@ ALL PASS
 ```
 
 Six 256-token chunks, 5.9 MB each across the model's 30 layers, went to the
-slab and came back without a staging copy. vLLM's layout here (`LBNHC`) is
-one contiguous run per layer for adjacent blocks, so a chunk is 30 requests,
-one a layer; the retrieves landed in blocks that were not all adjacent, and
-there the requests carried more than one range (240 ranges in 180 requests).
+slab and came back without a staging copy. vLLM's extensible KV cache is a
+separate allocation, and so a separate dma-buf, for each layer, and a request
+addresses one dma-buf: a chunk is 30 requests, one a layer. Within a layer
+adjacent blocks are one run (`LBNHC` layout); the retrieves landed in blocks
+that were not all adjacent, and there the requests carried more than one
+range (240 ranges in 180 requests).
+
+### The three load paths compared
+
+`AIC_BENCH=1 run-native.sh MODE` runs `kv_path_bench.py` instead of the
+round-trip test: eight prompts of about 3,700 tokens, stored once, then five
+rounds in which vLLM's prefix cache is dropped and every prompt's KV has to
+come back through LMCache, 82.6 MB a prompt in 14 chunks. A request asks for
+one token; the same request served from vLLM's own prefix cache is the floor,
+and the load time is the median latency above it.
+
+| Path | Mode | Load time | Rate | Requests to the NVMe a prompt |
+| --- | --- | --- | --- | --- |
+| NVMe to host memory to VRAM | `classic`: DRAM L1 that keeps nothing over an `fs_native` L2, `O_DIRECT` | 14.5 to 16.1 ms | 5.1 to 5.7 GB/s | file reads |
+| NVMe to a staging tensor in VRAM, then a GPU copy | `staged` | 11.5 to 12.6 ms | 6.6 to 7.2 GB/s | 14 |
+| NVMe to the KV blocks | `direct` | 12.8 to 14.3 ms | 5.8 to 6.4 GB/s | 420 |
+
+Ranges are over three runs of each. All three return the same completions,
+and the same log-probabilities to the last bit.
+
+What this does and does not say:
+
+- **The storage is not real.** QEMU serves the NVMe from the host's page
+  cache with a `memcpy`, at several GB/s whichever way the data is headed,
+  so no path is waiting for a device and the differences are the software
+  around the I/O. On an SSD the copies the first two paths make, and the
+  host memory bandwidth the first one uses, would weigh differently.
+- **The direct path is not ahead, and was far behind** until its requests
+  were queued together: issued one at a time, 420 requests a prompt took
+  57.7 ms (1.4 GB/s). Queued as a batch they take about what the staged
+  path's 14 do.
+- **The loads are small.** 13 ms above a 23 ms floor, with a millisecond or
+  two of run-to-run spread, on a model whose KV is 23 KB a token.
 
 Two things about the setup that are not obvious:
 
@@ -491,8 +525,12 @@ before any mode completed.
   cache that vLLM grows or remaps needs the registration redone. Nothing here
   exercises that.
 - **Raw device and XFS only**, as in the series underneath.
-- **A request a layer.** The transfer path issues one request for each layer
-  of a chunk. Layers could share a request, up to the segment limit.
+- **A request a layer.** A fixed-buffer request names one registered buffer,
+  and vLLM's extensible KV cache is one allocation, so one dma-buf, a layer.
+  A chunk is therefore at least as many requests as the model has layers,
+  where the staged path needs one. They are queued together, which hides
+  most of the cost; a request that could span registered buffers would
+  remove it.
 - **Emulated NVMe proves the path, not the speed.** Even with a real GPU,
   QEMU moves the data between its image file and the BAR with the host CPU.
   On hardware the DMA is PCIe peer to peer, and needs an SSD that supports
@@ -509,7 +547,7 @@ before any mode completed.
 | `run-test.sh`, `run-all.sh` | one case, and the matrix, inside the guest |
 | `guest-setup.sh`, `guest-boot-kernel.sh` | guest preparation after a boot, and choosing the kernel to boot |
 | `lmcache/test_backend.py` | test of the patch's GDS backend, run in the guest |
-| `stack/` | the full-stack run: LMCache and vLLM in the guest, and the KV round-trip test |
+| `stack/` | the full-stack run: LMCache and vLLM in the guest, the KV round-trip test and the load-path benchmark |
 | `ipc/ipc_dmabuf_test.py` | the micro-test as two Python processes |
 | `passthrough/` | booting the guest with a real GPU passed through, and preparing it |
 | `fleet-overlay.xml` | the `qemu-tool` fleet: GPU, NIC, QEMU NVMe, SPDK NVMe |

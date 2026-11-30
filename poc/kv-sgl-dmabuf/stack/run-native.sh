@@ -12,6 +12,9 @@
 #            buffer and the block transfer kernel
 #   direct   the same slab, chunks moved straight to and from the KV blocks
 #            by NVMe commands (LMCACHE_NVME_DIRECT_KV=1)
+#   classic  DRAM L1 that keeps nothing, over an L2 of files on the same
+#            NVMe read with O_DIRECT: every chunk comes back NVMe to host
+#            memory to VRAM
 #
 # vLLM always registers its KV cache through the VMM API, so the handle that
 # crosses to LMCache is a dma-buf fd (lmcache.mp.use_vmm_api=true).
@@ -19,10 +22,13 @@
 # AIC_MODEL names the model (a Hub id in AIC_HF_HOME, or a directory such as
 # truncate_model.py writes), AIC_TEST_ARGS adds arguments to kv_direct_test.py.
 #
+# AIC_BENCH=1 runs kv_path_bench.py with AIC_BENCH_ARGS in place of the
+# round-trip test.
+#
 # Logs go to /var/log/kvsgl-stack/NAME (NAME defaults to MODE).
 set -euo pipefail
 
-mode=${1:?usage: run-native.sh dram|staged|direct [NAME]}
+mode=${1:?usage: run-native.sh dram|staged|direct|classic [NAME]}
 name=${2:-$mode}
 here=$(cd "$(dirname "$0")" && pwd)
 venv=${AIC_VENV:-/opt/aic-venv}
@@ -64,18 +70,26 @@ fi
 lmcache_args=(--no-separate-object-groups --host 0.0.0.0 --http-host 0.0.0.0 --http-port 8080 --port 6555
     --l1-size-gb "${AIC_L1_SIZE_GB:-1}" --eviction-policy LRU --max-gpu-workers 4
     --worker-reap-timeout-seconds 3600 --prometheus-port 9091)
+slab() { # mount the emulated NVMe, as XFS, at $slab_mount
+    mountpoint -q "$slab_mount" && return
+    local dev
+    dev=/dev/$(lsblk -d -n -o NAME,MODEL | awk '/QEMU NVMe/ { print $1; exit }')
+    mkfs.xfs -f -q "$dev"
+    mkdir -p "$slab_mount"
+    mount "$dev" "$slab_mount"
+}
 case "$mode" in
 dram) ;;
 staged | direct)
-    # The slab is a file on XFS on the emulated NVMe.
-    if ! mountpoint -q "$slab_mount"; then
-        dev=/dev/$(lsblk -d -n -o NAME,MODEL | awk '/QEMU NVMe/ { print $1; exit }')
-        mkfs.xfs -f -q "$dev"
-        mkdir -p "$slab_mount"
-        mount "$dev" "$slab_mount"
-    fi
+    slab
     lmcache_args+=(--gds-l1-path "$slab_mount" --gds-l1-backend iouring_dmabuf)
     [ "$mode" = direct ] && export LMCACHE_NVME_DIRECT_KV=1
+    ;;
+classic)
+    slab
+    mkdir -p "$slab_mount/l2"
+    lmcache_args+=(--l2-adapter "{\"type\":\"fs_native\",\"base_path\":\"$slab_mount/l2\",\"use_odirect\":true}"
+        --l2-store-policy skip_l1 --l2-prefetch-policy skip_l1)
     ;;
 *) echo "unknown mode $mode" >&2; exit 2 ;;
 esac
@@ -126,12 +140,19 @@ pids+=($!)
 wait_http http://127.0.0.1:8000/health "$ready_s" "${pids[1]}" || { tail -40 "$logs/vllm.log"; exit 1; }
 grep -m1 -i "extensible\|vmm" "$logs/vllm.log" || true
 
-expect=()
-[ "$mode" = direct ] && expect=(--expect-direct)
-[ "$mode" = staged ] && expect=(--expect-staged)
 rc=0
-# shellcheck disable=SC2086  # AIC_TEST_ARGS is a list of arguments
-python3 "$here/kv_direct_test.py" --model "$model" "${expect[@]}" --save "$logs/warm.json" ${AIC_TEST_ARGS:-} | tee "$logs/test.log" || rc=$?
+if [ "${AIC_BENCH:-0}" = 1 ]; then
+    # shellcheck disable=SC2086  # AIC_BENCH_ARGS is a list of arguments
+    python3 "$here/kv_path_bench.py" --model "$model" --label "$name" --save "$logs/bench.json" \
+        ${AIC_BENCH_ARGS:-} | tee "$logs/test.log" || rc=$?
+else
+    expect=()
+    [ "$mode" = direct ] && expect=(--expect-direct)
+    [ "$mode" = staged ] && expect=(--expect-staged)
+    # shellcheck disable=SC2086  # AIC_TEST_ARGS is a list of arguments
+    python3 "$here/kv_direct_test.py" --model "$model" "${expect[@]}" --save "$logs/warm.json" \
+        ${AIC_TEST_ARGS:-} | tee "$logs/test.log" || rc=$?
+fi
 curl -fsS -m 5 http://127.0.0.1:8080/status > "$logs/lmcache-status.json" 2> /dev/null || true
 echo "[$name] rc=$rc, logs in $logs"
 exit "$rc"
