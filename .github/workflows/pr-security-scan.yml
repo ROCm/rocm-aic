@@ -27,6 +27,7 @@ concurrency:
 
 jobs:
   security:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Security scan
     permissions:
       actions: read

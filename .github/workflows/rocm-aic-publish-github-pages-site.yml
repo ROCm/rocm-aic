@@ -19,6 +19,7 @@ permissions:
 
 jobs:
   deploy:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Publish root index to GitHub Pages
     runs-on: ubuntu-24.04
     steps:

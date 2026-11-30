@@ -47,6 +47,7 @@ jobs:
   # Wheels, on SPUR.  Same script and wheel-set check as the nightly.
   # ---------------------------------------------------------------------------
   wheels:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Build release wheels on SPUR
     runs-on: [self-hosted, rocm-aic-cicd]
     timeout-minutes: 300

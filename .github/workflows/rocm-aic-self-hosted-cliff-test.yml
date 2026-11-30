@@ -26,9 +26,11 @@ jobs:
   # Validate /run-cliff slash command on PRs; skipped for other triggers
   authorize:
     if: >
-      github.event_name != 'issue_comment' || (
-        github.event.issue.pull_request != null &&
-        contains(github.event.comment.body, '/run-cliff')
+      github.repository == 'ROCm/rocm-aic' && (
+        github.event_name != 'issue_comment' || (
+          github.event.issue.pull_request != null &&
+          contains(github.event.comment.body, '/run-cliff')
+        )
       )
     runs-on: ubuntu-24.04
     permissions:
