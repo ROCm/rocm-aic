@@ -9,9 +9,12 @@
 # io_uring dma-buf read/write series, and a slab on XFS or a raw NVMe device.
 #
 # On top of it, with LMCACHE_NVME_DIRECT_KV=1, slab-backed chunks move straight
-# between the slab and the engine's paged KV blocks: one vectored request per
-# chunk, which the kernel turns into NVMe commands with an SGL data descriptor
-# per KV block, in place of a staging read plus the block transfer kernel.
+# between the slab and the engine's paged KV blocks, in place of a staging read
+# plus the block transfer kernel: vectored requests, which the kernel turns
+# into NVMe commands with an SGL data descriptor per run of KV blocks.  A
+# request addresses one dma-buf and the extensible KV cache is one dma-buf a
+# layer, so a chunk is a request a layer; a transfer's requests are queued
+# together.
 # That needs the vectored dma-buf kernel patch, and a dma-buf of the KV
 # memory: the fd the engine exports when it registers its KV cache through
 # the VMM API (lmcache.mp.use_vmm_api=true), of which the server now keeps a
@@ -25,10 +28,10 @@
 #                                    status report (nvme_direct counters)
 diff --git a/lmcache/v1/gpu_connector/gds_backends/_iouring.py b/lmcache/v1/gpu_connector/gds_backends/_iouring.py
 new file mode 100644
-index 00000000..4e2c7117
+index 00000000..d6f4ac66
 --- /dev/null
 +++ b/lmcache/v1/gpu_connector/gds_backends/_iouring.py
-@@ -0,0 +1,284 @@
+@@ -0,0 +1,313 @@
 +# SPDX-License-Identifier: Apache-2.0
 +"""A minimal io_uring for dma-buf registered buffers, on raw system calls.
 +
@@ -89,7 +92,7 @@ index 00000000..4e2c7117
 +_REGBUF_DESC = struct.Struct("=IIQQii6Q")
 +_IOVEC = struct.Struct("=QQ")
 +
-+_ENTRIES = 4
++_ENTRIES = 128
 +# The dma-buf series documents a spurious -EAGAIN; such a request is reissued.
 +_EAGAIN_RETRIES = 8
 +
@@ -129,6 +132,7 @@ index 00000000..4e2c7117
 +        try:
 +            fields = _PARAMS.unpack_from(params)
 +            sq_entries, cq_entries = fields[0], fields[1]
++            self._sq_entries = sq_entries
 +            sq_off, cq_off = fields[10:19], fields[19:28]
 +            self._sq_head_off, self._sq_tail_off, self._sq_mask_off = sq_off[0:3]
 +            self._sq_array_off = sq_off[6]
@@ -239,86 +243,114 @@ index 00000000..4e2c7117
 +            OSError: The request's error, with ``EOPNOTSUPP`` for a vectored
 +                request on a kernel without vectored dma-buf I/O.
 +        """
-+        if not ranges:
-+            return 0
-+        if len(ranges) == 1:
-+            opcode = _IORING_OP_WRITE_FIXED if is_write else _IORING_OP_READ_FIXED
-+            addr, length = ranges[0]
-+            keep = None
-+        else:
-+            opcode = _IORING_OP_WRITEV_FIXED if is_write else _IORING_OP_READV_FIXED
-+            keep = ctypes.create_string_buffer(_IOVEC.size * len(ranges))
-+            for index, (offset, size) in enumerate(ranges):
-+                _IOVEC.pack_into(keep, index * _IOVEC.size, offset, size)
-+            addr, length = ctypes.addressof(keep), len(ranges)
-+        sqe = _SQE.pack(
-+            opcode, 0, 0, self._target_fd, file_offset, addr, length, 0, 0, slot,
-+            0, 0, 0, 0,
-+        )  # fmt: skip
++        return self.transfer_many([(slot, is_write, ranges, file_offset)])[0]
 +
++    def transfer_many(
++        self,
++        requests: Sequence[tuple[int, bool, Sequence[tuple[int, int]], int]],
++    ) -> list[int]:
++        """Run several transfers at once and wait for all of them.
++
++        The requests are queued together, so the storage device sees them
++        side by side instead of one after another.
++
++        Args:
++            requests: ``(slot, is_write, ranges, file_offset)`` per transfer,
++                as for :meth:`transfer`.
++
++        Returns:
++            The number of bytes each request moved, in request order.
++
++        Raises:
++            OSError: The error of the first request that failed, once every
++                request has completed.
++        """
++        keep: list[ctypes.Array] = []
++        sqes: list[bytes] = []
++        for slot, is_write, ranges, file_offset in requests:
++            if not ranges:
++                sqes.append(b"")
++                continue
++            if len(ranges) == 1:
++                opcode = _IORING_OP_WRITE_FIXED if is_write else _IORING_OP_READ_FIXED
++                addr, length = ranges[0]
++            else:
++                opcode = (
++                    _IORING_OP_WRITEV_FIXED if is_write else _IORING_OP_READV_FIXED
++                )
++                iovecs = ctypes.create_string_buffer(_IOVEC.size * len(ranges))
++                for index, (offset, size) in enumerate(ranges):
++                    _IOVEC.pack_into(iovecs, index * _IOVEC.size, offset, size)
++                keep.append(iovecs)
++                addr, length = ctypes.addressof(iovecs), len(ranges)
++            sqes.append(
++                _SQE.pack(
++                    opcode, 0, 0, self._target_fd, file_offset, addr, length, 0,
++                    len(sqes), slot, 0, 0, 0, 0,
++                )  # fmt: skip
++            )
++
++        results = [0] * len(sqes)
++        pending = [index for index, sqe in enumerate(sqes) if sqe]
 +        with self._lock:
 +            for _ in range(_EAGAIN_RETRIES):
-+                result = self._submit_and_wait(sqe)
-+                if result != -errno.EAGAIN:
++                for first in range(0, len(pending), self._sq_entries):
++                    window = pending[first : first + self._sq_entries]
++                    done = self._submit_and_wait([sqes[index] for index in window])
++                    for index in window:
++                        results[index] = done[index]
++                pending = [i for i in pending if results[i] == -errno.EAGAIN]
++                if not pending:
 +                    break
 +        del keep
-+        if result < 0:
-+            raise OSError(-result, os.strerror(-result))
-+        return result
++        for result in results:
++            if result < 0:
++                raise OSError(-result, os.strerror(-result))
++        return results
 +
-+    def _submit_and_wait(self, sqe: bytes) -> int:
-+        """Queue one request, wait for it and return its result."""
++    def _submit_and_wait(self, sqes: Sequence[bytes]) -> dict[int, int]:
++        """Queue requests, wait for all of them; results by user data."""
++        count = len(sqes)
 +        tail = struct.unpack_from("=I", self._sq, self._sq_tail_off)[0]
-+        index = tail & self._sq_mask
-+        self._sqes[index * _SQE.size : (index + 1) * _SQE.size] = sqe
-+        struct.pack_into("=I", self._sq, self._sq_array_off + index * 4, index)
-+        struct.pack_into("=I", self._sq, self._sq_tail_off, (tail + 1) & 0xFFFFFFFF)
++        for sqe in sqes:
++            index = tail & self._sq_mask
++            self._sqes[index * _SQE.size : (index + 1) * _SQE.size] = sqe
++            struct.pack_into("=I", self._sq, self._sq_array_off + index * 4, index)
++            tail = (tail + 1) & 0xFFFFFFFF
++        struct.pack_into("=I", self._sq, self._sq_tail_off, tail)
 +
-+        while True:
++        results: dict[int, int] = {}
++        to_submit = count
++        while len(results) < count:
 +            try:
 +                _syscall(
 +                    _NR_IO_URING_ENTER,
 +                    ctypes.c_int(self._fd),
-+                    ctypes.c_uint(1),
-+                    ctypes.c_uint(1),
++                    ctypes.c_uint(to_submit),
++                    ctypes.c_uint(count - len(results)),
 +                    ctypes.c_uint(_IORING_ENTER_GETEVENTS),
 +                    None,
 +                    ctypes.c_size_t(0),
 +                )
-+                break
 +            except InterruptedError:
-+                # The request is queued; wait for it without submitting again.
-+                head = struct.unpack_from("=I", self._cq, self._cq_head_off)[0]
-+                ready = struct.unpack_from("=I", self._cq, self._cq_tail_off)[0]
-+                if head != ready:
-+                    break
-+                while True:
-+                    try:
-+                        _syscall(
-+                            _NR_IO_URING_ENTER,
-+                            ctypes.c_int(self._fd),
-+                            ctypes.c_uint(0),
-+                            ctypes.c_uint(1),
-+                            ctypes.c_uint(_IORING_ENTER_GETEVENTS),
-+                            None,
-+                            ctypes.c_size_t(0),
-+                        )
-+                        break
-+                    except InterruptedError:
-+                        continue
-+                break
-+
-+        head = struct.unpack_from("=I", self._cq, self._cq_head_off)[0]
-+        offset = self._cq_cqes_off + (head & self._cq_mask) * _CQE.size
-+        _, result, _ = _CQE.unpack_from(self._cq, offset)
-+        struct.pack_into("=I", self._cq, self._cq_head_off, (head + 1) & 0xFFFFFFFF)
-+        return result
++                # The requests are queued; wait again without resubmitting.
++                pass
++            to_submit = 0
++            head = struct.unpack_from("=I", self._cq, self._cq_head_off)[0]
++            ready = struct.unpack_from("=I", self._cq, self._cq_tail_off)[0]
++            while head != ready:
++                offset = self._cq_cqes_off + (head & self._cq_mask) * _CQE.size
++                user_data, result, _ = _CQE.unpack_from(self._cq, offset)
++                results[user_data] = result
++                head = (head + 1) & 0xFFFFFFFF
++            struct.pack_into("=I", self._cq, self._cq_head_off, head)
++        return results
 diff --git a/lmcache/v1/gpu_connector/gds_backends/iouring_dmabuf.py b/lmcache/v1/gpu_connector/gds_backends/iouring_dmabuf.py
 new file mode 100644
-index 00000000..7d379284
+index 00000000..66253a64
 --- /dev/null
 +++ b/lmcache/v1/gpu_connector/gds_backends/iouring_dmabuf.py
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,474 @@
 +# SPDX-License-Identifier: Apache-2.0
 +"""io_uring dma-buf GDS backend: NVMe DMA into GPU memory through the kernel.
 +
@@ -644,6 +676,49 @@ index 00000000..7d379284
 +        """
 +        return self._rwv_dmabuf(True, key, dmabuf_fd, ranges, file_offset, raw_stream)
 +
++    def rwv_dmabuf_many(
++        self,
++        is_write: bool,
++        items: Sequence[tuple[Hashable, int, Sequence[tuple[int, int]], int]],
++        raw_stream: int,
++    ) -> int:
++        """Run several vectored transfers side by side.
++
++        Args:
++            is_write: True moves the dma-bufs' bytes to the slab.
++            items: ``(key, dmabuf_fd, ranges, file_offset)`` per transfer, as
++                for :meth:`readv_dmabuf`.
++            raw_stream: Stream whose queued work the transfers follow.
++
++        Returns:
++            The number of bytes moved.
++
++        Raises:
++            ValueError: If a transfer's total is not whole blocks.
++            OSError: If the kernel or the device fails a request.
++        """
++        for _, _, ranges, _ in items:
++            total = sum(size for _, size in ranges)
++            if total % self._block_size:
++                raise ValueError(
++                    f"a vectored transfer must be whole {self._block_size}-byte "
++                    f"blocks, not {total} bytes"
++                )
++        self._backend.synchronize_stream(raw_stream)
++        moved = 0
++        batch: list[tuple[int, bool, Sequence[tuple[int, int]], int]] = []
++        for key, dmabuf_fd, ranges, file_offset in items:
++            with self._lock:
++                evicts = key not in self._slots and len(self._slots) >= _RING_SLOTS
++            if evicts and batch:
++                # Registering this one takes a slot the batch may be using.
++                moved += sum(self._handle.transfer_many(batch))
++                batch = []
++            batch.append((self._slot(key, dmabuf_fd), is_write, ranges, file_offset))
++        if batch:
++            moved += sum(self._handle.transfer_many(batch))
++        return moved
++
 +    def forget_dmabuf(self, key: Hashable) -> None:
 +        """Release the ring slot of a dma-buf that is going away."""
 +        with self._lock:
@@ -751,7 +826,7 @@ index 00000000..7d379284
 +            del host
 +        return size
 diff --git a/lmcache/v1/gpu_connector/gds_context.py b/lmcache/v1/gpu_connector/gds_context.py
-index d6eab0f4..9d1dd81b 100644
+index d6eab0f4..bc347d5b 100644
 --- a/lmcache/v1/gpu_connector/gds_context.py
 +++ b/lmcache/v1/gpu_connector/gds_context.py
 @@ -13,7 +13,7 @@ Construction fails if the requested GDS backend is unavailable.
@@ -780,7 +855,7 @@ index d6eab0f4..9d1dd81b 100644
          logger.info(
              "GDSContext: %s slab opened at %s (%.1f GiB)",
              self._backend.name,
-@@ -352,8 +355,81 @@ class GDSContext:
+@@ -352,8 +355,118 @@ class GDSContext:
              )
              pos += seg_len
  
@@ -847,6 +922,43 @@ index d6eab0f4..9d1dd81b 100644
 +            dmabuf.fd,
 +            ranges,
 +            memory_obj.slab_offset + object_offset,
++            raw_stream,
++        )
++
++    def transfer_dmabuf_vectors_many(
++        self,
++        items: Sequence[
++            tuple[GDSMemoryObject, kv_dmabuf.DeviceDmabuf, Sequence[tuple[int, int]], int]
++        ],
++        direction: SlabDirection,
++        device: torch.device,
++    ) -> int:
++        """Run several :meth:`transfer_dmabuf_vectors` transfers side by side.
++
++        Args:
++            items: ``(memory_obj, dmabuf, ranges, object_offset)`` per transfer.
++            direction: READ fills the ranges, WRITE fills the objects.
++            device: Device whose current stream orders the transfers.
++
++        Returns:
++            The number of bytes moved.
++
++        Raises:
++            RuntimeError: If the slab is closed or has no vectored IO.
++            ValueError: If a transfer's total is not whole slab blocks.
++            OSError: If the kernel or the device fails a request.
++        """
++        handle = self._slab_handle
++        if handle is None or not hasattr(handle, "rwv_dmabuf_many"):
++            raise RuntimeError("the GDS slab has no vectored dma-buf IO")
++        stream = platform_stream.current_stream(device)
++        raw_stream = platform_stream.stream_handle(device, stream)
++        return handle.rwv_dmabuf_many(
++            direction is SlabDirection.WRITE,
++            [
++                (dmabuf.key, dmabuf.fd, ranges, memory_obj.slab_offset + object_offset)
++                for memory_obj, dmabuf, ranges, object_offset in items
++            ],
 +            raw_stream,
 +        )
 +
@@ -988,10 +1100,10 @@ index c5477eae..93817137 100644
 +                )
 diff --git a/lmcache/v1/multiprocess/object_group_transfer/nvme_direct.py b/lmcache/v1/multiprocess/object_group_transfer/nvme_direct.py
 new file mode 100644
-index 00000000..4cc38bb2
+index 00000000..42786ca7
 --- /dev/null
 +++ b/lmcache/v1/multiprocess/object_group_transfer/nvme_direct.py
-@@ -0,0 +1,547 @@
+@@ -0,0 +1,556 @@
 +# SPDX-License-Identifier: Apache-2.0
 +"""NVMe direct path: each chunk moves straight between its slab object and
 +the paged KV buffers, as storage commands whose scatter-gather lists name the
@@ -1469,7 +1581,13 @@ index 00000000..4cc38bb2
 +        else:
 +            staged.append((chunk_idx, chunk_idx + 1))
 +
++    # Every chunk's requests go to the slab together: a KV cache is one
++    # dma-buf a layer and a request addresses one dma-buf, so a chunk is at
++    # least a request a layer, and issued one at a time those cost more than
++    # the copy they save.
 +    chunks = total_bytes = total_requests = total_ranges = 0
++    planned: list[int] = []
++    items = []
 +    for chunk_idx in range(*chunk_range):
 +        memory_obj = memory_objs[chunk_idx]
 +        if memory_obj is None:
@@ -1496,30 +1614,33 @@ index 00000000..4cc38bb2
 +            _reject("a chunk does not cut into requests of whole slab blocks")
 +            leave_for_staged(chunk_idx)
 +            continue
++        planned.append(chunk_idx)
++        for dmabuf, object_offset, ranges in requests:
++            items.append((memory_obj, dmabuf, ranges, object_offset))
++            total_ranges += len(ranges)
++        total_requests += len(requests)
++
++    if items:
++        assert slab is not None
 +        try:
-+            for dmabuf, object_offset, ranges in requests:
-+                slab.transfer_dmabuf_vectors(
-+                    memory_obj,  # type: ignore[arg-type]
-+                    dmabuf,
-+                    ranges,
-+                    slab_direction,
-+                    cache_context.device,
-+                    object_offset=object_offset,
-+                )
-+                total_bytes += sum(size for _, size in ranges)
-+                total_ranges += len(ranges)
-+            total_requests += len(requests)
-+            chunks += 1
++            total_bytes = slab.transfer_dmabuf_vectors_many(
++                items, slab_direction, cache_context.device
++            )
++            chunks = len(planned)
 +        except OSError as error:
-+            # The kernel or the device does not do this. A partly moved chunk
-+            # is moved again, whole, by the staged path.
++            # The kernel or the device does not do this. Chunks moved in part
++            # are moved again, whole, by the staged path.
 +            _disabled_reason = f"{type(error).__name__}: {error}"
 +            logger.warning(
 +                "NVMe direct transfer failed (%s); the path is off and chunks "
 +                "use the staged path from here on",
 +                _disabled_reason,
 +            )
-+            leave_for_staged(chunk_idx)
++            total_requests = total_ranges = 0
++            left = {c for start, end in staged for c in range(start, end)}
++            staged.clear()
++            for chunk_idx in sorted(left | set(planned)):
++                leave_for_staged(chunk_idx)
 +
 +    with _lock:
 +        if chunks:
