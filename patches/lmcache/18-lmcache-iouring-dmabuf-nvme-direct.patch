@@ -12,9 +12,12 @@
 # between the slab and the engine's paged KV blocks, in place of a staging read
 # plus the block transfer kernel: vectored requests, which the kernel turns
 # into NVMe commands with an SGL data descriptor per run of KV blocks.  A
-# request addresses one dma-buf and the extensible KV cache is one dma-buf a
-# layer, so a chunk is a request a layer; a transfer's requests are queued
-# together.
+# request addresses one dma-buf, and a transfer's requests are queued
+# together.  Under vLLM's default layout the extensible KV cache is one
+# dma-buf a layer, so a chunk is a request a layer; under a block-outermost
+# layout (VLLM_KV_CACHE_LAYOUT=BLNHC) it is one dma-buf, which the engine
+# still exports once per layer, and those mappings are recognised as one
+# buffer so that a chunk is one request.
 # That needs the vectored dma-buf kernel patch, and a dma-buf of the KV
 # memory: the fd the engine exports when it registers its KV cache through
 # the VMM API (lmcache.mp.use_vmm_api=true), of which the server now keeps a
@@ -1100,10 +1103,10 @@ index c5477eae..93817137 100644
 +                )
 diff --git a/lmcache/v1/multiprocess/object_group_transfer/nvme_direct.py b/lmcache/v1/multiprocess/object_group_transfer/nvme_direct.py
 new file mode 100644
-index 00000000..42786ca7
+index 00000000..21289a3b
 --- /dev/null
 +++ b/lmcache/v1/multiprocess/object_group_transfer/nvme_direct.py
-@@ -0,0 +1,556 @@
+@@ -0,0 +1,559 @@
 +# SPDX-License-Identifier: Apache-2.0
 +"""NVMe direct path: each chunk moves straight between its slab object and
 +the paged KV buffers, as storage commands whose scatter-gather lists name the
@@ -1501,7 +1504,10 @@ index 00000000..42786ca7
 +        return True
 +
 +    for object_offset, dmabuf, dmabuf_offset, size in pieces:
-+        contiguous = owner is dmabuf and object_offset == end
++        # Registrations with one key are one dma-buf, mapped more than once.
++        contiguous = (
++            owner is not None and owner.key == dmabuf.key and object_offset == end
++        )
 +        if current and (
 +            not contiguous
 +            or (
@@ -1773,10 +1779,10 @@ index 1d0ae1aa..bd59687f 100644
      def _driver() -> ModuleType:
 diff --git a/lmcache/v1/platform/kv_dmabuf.py b/lmcache/v1/platform/kv_dmabuf.py
 new file mode 100644
-index 00000000..5e839d2f
+index 00000000..cec0303b
 --- /dev/null
 +++ b/lmcache/v1/platform/kv_dmabuf.py
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,176 @@
 +# SPDX-License-Identifier: Apache-2.0
 +"""dma-bufs of device memory this process maps, looked up by address.
 +
@@ -1820,7 +1826,10 @@ index 00000000..5e839d2f
 +    """A dma-buf and the device address range of this process it backs.
 +
 +    Attributes:
-+        key: Process-unique id of the registration, stable for its life.
++        key: Process-unique id of the dma-buf. Registrations of one dma-buf
++            at several addresses (an engine exporting one allocation once per
++            layer, each import mapped on its own) share it, so whatever holds
++            the dma-buf under its key holds it once.
 +        fd: The dma-buf, owned by the registry.
 +        base: First device address the dma-buf backs.
 +        size: Number of bytes from ``base`` it backs.
@@ -1843,6 +1852,9 @@ index 00000000..5e839d2f
 +# Registrations sorted by base address; ranges do not overlap.
 +_bases: list[int] = []
 +_entries: list[DeviceDmabuf] = []
++# Key of each registered dma-buf, by the identity of its inode, with the
++# number of registrations sharing it.
++_key_of: dict[tuple[int, int], list[int]] = {}
 +# Called with a registration's key when it goes away.
 +_listeners: list[Callable[[int], None]] = []
 +
@@ -1873,7 +1885,10 @@ index 00000000..5e839d2f
 +            raise ValueError(
 +                f"device range 0x{base:x}+{size} overlaps a registered dma-buf"
 +            )
-+        entry = DeviceDmabuf(next(_keys), fd, base, size, offset)
++        status = os.fstat(fd)
++        shared = _key_of.setdefault((status.st_dev, status.st_ino), [next(_keys), 0])
++        shared[1] += 1
++        entry = DeviceDmabuf(shared[0], fd, base, size, offset)
 +        _bases.insert(index, base)
 +        _entries.insert(index, entry)
 +    return entry
@@ -1883,7 +1898,9 @@ index 00000000..5e839d2f
 +    """Drop the registration starting at ``base`` and close its dma-buf.
 +
 +    Listeners hear of it first, so anything holding the dma-buf under its key
-+    (an io_uring buffer slot, say) can let go. Unknown addresses are ignored.
++    (an io_uring buffer slot, say) can let go; a dma-buf still registered at
++    another address is taken up again from that registration on its next use.
++    Unknown addresses are ignored.
 +
 +    Args:
 +        base: The ``base`` the range was registered with.
@@ -1894,6 +1911,11 @@ index 00000000..5e839d2f
 +            return
 +        entry = _entries.pop(index)
 +        _bases.pop(index)
++        for identity, shared in list(_key_of.items()):
++            if shared[0] == entry.key:
++                shared[1] -= 1
++                if shared[1] == 0:
++                    del _key_of[identity]
 +        listeners = list(_listeners)
 +    for listener in listeners:
 +        try:
