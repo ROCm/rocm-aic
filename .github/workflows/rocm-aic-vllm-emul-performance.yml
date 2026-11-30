@@ -30,6 +30,7 @@ permissions:
 
 jobs:
   publish:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Benchmark emulator and publish daily metrics
     runs-on: ubuntu-24.04
     timeout-minutes: 120
