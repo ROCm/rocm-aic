@@ -38,6 +38,7 @@ from __future__ import annotations
 import bisect
 import ctypes
 import dataclasses
+import fcntl
 import os
 import stat
 import threading
@@ -72,6 +73,7 @@ _SECTOR = 512
 _RING_SLOTS = 256
 # Ranges in one vectored request; the kernel takes 1024.
 _RANGES_PER_REQUEST = 512
+_DMA_BUF_SET_NAME = 0x40086201  # _IOW('b', 1, const char *)
 
 
 class _VramDmabufs:
@@ -180,6 +182,11 @@ class _VramDmabufs:
             if slot >= _RING_SLOTS:
                 os.close(fd)
                 raise RuntimeError("the KV cache spans more dma-bufs than ring slots")
+            try:
+                # Shows in /proc/PID/fdinfo and debugfs dma_buf/bufinfo.
+                fcntl.ioctl(fd, _DMA_BUF_SET_NAME, f"vllm-kv-{slot}".encode() + b"\0")
+            except OSError:
+                pass
             self._ring.register_dmabuf(slot, fd)
             index = bisect.bisect_right(self._bases, base)
             self._bases.insert(index, base)

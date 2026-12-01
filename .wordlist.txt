@@ -431,3 +431,9 @@ gloo
 hipBLASLt
 passthrough
 rocBLAS
+BPF
+BTF
+DRM
+bpftrace
+debugfs
+inode

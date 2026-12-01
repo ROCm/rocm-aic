@@ -594,6 +594,90 @@ a VRAM descriptor list against a file descriptor list is the same shape. No
 NIXL plugin does dma-buf vectored I/O today; the one this repository builds,
 `AIS_MT`, issues a hipFile call per descriptor.
 
+## Inspecting dma-buf buffers
+
+[`tools/dmabuf_inspect.py`](tools/dmabuf_inspect.py) lists every dma-buf in a
+system and says, for each, what backs it, who holds it, what is attached to
+it and, on request, where it physically is. It reads:
+
+| What | From |
+| --- | --- |
+| size, exporter, name, references, attached devices | debugfs `dma_buf/bufinfo` |
+| which processes hold an fd for it | `/proc/PID/fdinfo`, matched by inode |
+| for a DRM buffer, whether it is in VRAM or in system memory the driver manages | debugfs `dri/<device>/amdgpu_gem_info`, which gives the inode a buffer object was exported as |
+| physical addresses (`--phys`, `--layout`) | maps the buffer with an fd borrowed from a holder (`pidfd_getfd`), touches its pages, and records with bpftrace the frames the exporter installs |
+
+System memory against device memory comes from the exporter (`udmabuf` and
+the dma-heaps are system memory) and, for DRM, from the driver's own record.
+A buffer the driver's file does not list (one exported through KFD, or one
+whose owner has exited) is classified by where its addresses turn out to be.
+
+Two things did not work. `/proc/PID/pagemap` gives no frame numbers for a
+dma-buf mapping: exporters map with `VM_PFNMAP`, which the walker behind it
+skips. And this guest's kernel has no BTF, so the kernel's BPF dma-buf
+iterator was not available; the bpftrace probes used are plain kprobes on
+`vmf_insert_pfn_prot`, `vmf_insert_mixed` and `remap_pfn_range`, which need
+none. The addresses were checked once from outside: the bytes at the
+reported offset of the GPU's BAR 0, read through sysfs `resource0`, were the
+pattern written to the buffer through HIP.
+
+[`tools/dmabuf_zoo.py`](tools/dmabuf_zoo.py) makes one of each kind and
+passes them to a second process:
+
+```text
+dma-buf ino 118 'zoo-udmabuf': 8 MiB, exporter 'udmabuf', 1 references
+  backing : system memory: a memfd (udmabuf)
+  holders : python3[7562] fd 6, python3[7569] fd 3
+  physical: 1389 extents
+dma-buf ino 119 'zoo-heap': 16 MiB, exporter 'system', 1 references
+  backing : system memory: dma-heap 'system'
+  holders : python3[7562] fd 7, python3[7569] fd 4
+  physical: 16 extents
+dma-buf ino 120 'zoo-vram-vmm': 64 MiB, exporter 'drm', 5 references
+  backing : device memory: VRAM of amdgpu 0000:01:00.0
+  holders : python3[7562] fd 9, python3[7569] fd 5
+  physical: 1 extent, from a page in every 4
+    +0x0: 0xc7f0000000..0xc7f3ffffff (64 MiB), BAR 0 of GPU 0000:01:00.0 + 0x3f0000000
+```
+
+### vLLM's KV cache
+
+With the vLLM-only NVMe spec, which names the buffers it exports, under the
+default layer-outermost layout: 30 buffers, one a layer, each held by the
+engine and attached to the NVMe controller.
+
+```text
+dma-buf ino 77 'vllm-kv-7': 276 MiB, exporter 'drm', 5 references
+  backing : device memory: VRAM of amdgpu 0000:01:00.0
+  holders : VLLM::EngineCor[3853] fd 130
+  attached: 0000:00:06.0
+  physical: 3 extents, from a page in every 18
+    +0x0: 0xc640000000..0xc64fffffff (256 MiB), BAR 0 of GPU 0000:01:00.0 + 0x240000000
+    +0x10002000: 0xc6d8002000..0xc6d8ffffff (15.99 MiB), BAR 0 of GPU 0000:01:00.0 + 0x2d8002000
+    +0x11000000: 0xc6dc400000..0xc6dc7fffff (4 MiB), BAR 0 of GPU 0000:01:00.0 + 0x2dc400000
+```
+
+`--layout --name vllm-kv` prints all of them as one map of VRAM in address
+order. What it shows:
+
+- **A layer's segment is not one piece of VRAM.** 276 MiB is three extents,
+  256 MiB, 16 MiB and 4 MiB, the power-of-two blocks the driver's allocator
+  made it from, and the smaller ones lie elsewhere in VRAM. A range of a
+  dma-buf that looks contiguous can cross such a boundary, which the kernel
+  resolves into separate DMA segments when it builds a command.
+- **The 256 MiB blocks of the layers sit side by side**, 256 MiB apart.
+
+Under LMCache's MP server with the block-outermost layout the picture is
+different: one dma-buf of 7.97 GiB in eight extents, attached to the NVMe
+controller, with 60 fds for it in the `lmcache` process and none in vLLM,
+which exports the allocation once per layer and closes its copy.
+
+One more thing the tool caught: a VRAM buffer whose owning process had
+exited, kept alive by the process it was passed to, was found in system RAM
+a few minutes later, after vLLM had filled VRAM. Nothing had it pinned;
+presumably the driver evicted it. An address from this tool is where a
+buffer is, not where it stays.
+
 ## Limits
 
 - **One SGL segment a command.** A request is split at `max_segments` ranges
@@ -633,6 +717,7 @@ NIXL plugin does dma-buf vectored I/O today; the one this repository builds,
 | `stack/` | the full-stack run: LMCache and vLLM in the guest, the KV round-trip test and the load-path benchmark |
 | `ipc/ipc_dmabuf_test.py` | the micro-test as two Python processes |
 | `passthrough/` | booting the guest with a real GPU passed through, and preparing it |
+| `tools/` | `dmabuf_inspect.py`, which lists every dma-buf in a system with its backing, holders and physical addresses, and `dmabuf_zoo.py`, which makes some to look at |
 | `vllm-nvme/` | vLLM alone: an out-of-tree offloading spec that stores KV blocks on NVMe from VRAM, its runner and test |
 | `fleet-overlay.xml` | the `qemu-tool` fleet: GPU, NIC, QEMU NVMe, SPDK NVMe |
 | `kernel/`, `qemu/` | the two patches |
