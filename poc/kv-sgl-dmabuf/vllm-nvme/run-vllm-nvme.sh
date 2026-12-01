@@ -12,6 +12,10 @@
 # connector subclass that makes the cache exportable; AIC_EXPORTABLE_KV=0
 # takes the stock connector, for --no-enable-extensible-kv-cache.
 #
+# AIC_VECTORED=false sends every contiguous run of blocks as its own request.
+# AIC_VERIFY=true has the worker compare the device with VRAM after every
+# transfer.
+#
 # AIC_NVME_PATH is the device or file (default: the QEMU NVMe, raw; its
 # start is overwritten), AIC_OFFLOAD_BYTES the space to use, AIC_CHUNK_TOKENS
 # the offloaded chunk.  VLLM_KV_CACHE_LAYOUT is vLLM's.  The rest is as in
@@ -44,6 +48,8 @@ nvme)
     mountpoint -q /mnt/slab && umount /mnt/slab
     extra+=",\"spec_name\":\"NvmeDmabufOffloadingSpec\",\"spec_module_path\":\"kv_nvme_offload.spec\""
     extra+=",\"nvme_path\":\"$path\",\"nvme_bytes_to_use\":$bytes"
+    [ -n "${AIC_VECTORED:-}" ] && extra+=",\"vectored\":$AIC_VECTORED"
+    [ -n "${AIC_VERIFY:-}" ] && extra+=",\"verify\":$AIC_VERIFY"
     ;;
 cpu) extra+=",\"spec_name\":\"CPUOffloadingSpec\",\"cpu_bytes_to_use\":$bytes" ;;
 *) echo "unknown medium $medium" >&2; exit 2 ;;

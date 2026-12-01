@@ -24,6 +24,18 @@ It is loaded out of tree, with nothing in vLLM changed::
 ``nvme_path`` is a raw NVMe block device or a preallocated file on XFS, and
 its first ``nvme_bytes_to_use`` bytes are overwritten.
 
+``vectored`` (default true) sends a chunk's scattered blocks as one request.
+That needs the vectored dma-buf kernel patch and, as that patch stands, a
+controller with SGL support. Without either, or with ``"vectored": false``,
+every contiguous run of blocks is a request of its own, which the dma-buf
+I/O in the kernel serves on any controller; the worker falls back to that by
+itself the first time a vectored request is refused.
+
+``verify`` (default false) checks every transfer after it is made: the
+worker reads the device extent back through host memory, copies the VRAM
+ranges out with hipMemcpy, and compares the two. It is for testing: it makes
+every transfer several times slower.
+
 The index of what is stored, and its eviction, are ``CPUOffloadingSpec``'s:
 that manager hands out chunk numbers, and here a chunk number is a slot on
 the device instead of a row of a host tensor.
@@ -38,7 +50,9 @@ from __future__ import annotations
 import bisect
 import ctypes
 import dataclasses
+import errno
 import fcntl
+import mmap
 import os
 import stat
 import threading
@@ -226,7 +240,11 @@ class NvmeDmabufWorker(OffloadingWorker):
         num_chunks: int,
         slot_bytes: int,
         path: str,
+        vectored: bool = True,
+        verify: bool = False,
     ) -> None:
+        self._vectored = vectored
+        self._verify = verify
         self._blocks_per_chunk = blocks_per_chunk
         self._slot_bytes = slot_bytes
         # Offset inside a chunk's slot, and page size, of each (group, ref).
@@ -267,6 +285,11 @@ class NvmeDmabufWorker(OffloadingWorker):
         self._lock = threading.Lock()
         self._jobs: dict[int, Future] = {}
         self.stats = {"stores": 0, "loads": 0, "bytes": 0, "requests": 0, "ranges": 0}
+        self.stats["vectored"] = vectored
+        if verify:
+            self.stats.update(verified_bytes=0, verify_failures=0)
+            hip = self._hip = ctypes.CDLL("libamdhip64.so")
+            hip.hipMemcpy.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
         logger.info(
             "NVMe KV offload: %d chunks of %d bytes (%d blocks each) on %s %s",
             num_chunks,
@@ -308,19 +331,21 @@ class NvmeDmabufWorker(OffloadingWorker):
         return pieces
 
     def _requests(
-        self, pieces: list[tuple[int, int, int]], is_store: bool
+        self, pieces: list[tuple[int, int, int]], is_store: bool, vectored: bool
     ) -> list[tuple[int, bool, list[tuple[int, int]], int]]:
-        """Cut a transfer into vectored requests: one device extent and the
-        ranges of one dma-buf that fill it."""
+        """Cut a transfer into requests: one device extent and the ranges of
+        one dma-buf that fill it, or a single range if not vectored."""
         requests: list[tuple[int, bool, list[tuple[int, int]], int]] = []
         ranges: list[tuple[int, int]] = []
         slot = start = end = -1
         for device_offset, address, size in pieces:
             piece_slot, offset = self._dmabufs.locate(address, size)
+            adjacent = bool(ranges) and ranges[-1][0] + ranges[-1][1] == offset
             if ranges and (
                 piece_slot != slot
                 or device_offset != end
                 or len(ranges) >= _RANGES_PER_REQUEST
+                or (not vectored and not adjacent)
             ):
                 requests.append((slot, is_store, ranges, start))
                 ranges = []
@@ -336,6 +361,34 @@ class NvmeDmabufWorker(OffloadingWorker):
             requests.append((slot, is_store, ranges, start))
         return requests
 
+    def _check(
+        self, pieces: list[tuple[int, int, int]], job_id: int, is_store: bool
+    ) -> None:
+        """Compare what is on the device with what is in VRAM, piece by piece."""
+        wrong = checked = 0
+        for device_offset, address, size in pieces:
+            padded = -(-size // mmap.PAGESIZE) * mmap.PAGESIZE
+            with mmap.mmap(-1, padded) as disk:  # page aligned, for O_DIRECT
+                os.preadv(self._fd, [memoryview(disk)[:size]], device_offset)
+                vram = ctypes.create_string_buffer(size)
+                # 2: hipMemcpyDeviceToHost
+                if self._hip.hipMemcpy(vram, address, size, 2) != 0:
+                    raise RuntimeError("hipMemcpy failed while verifying")
+                if disk[:size] != vram.raw:
+                    wrong += 1
+            checked += size
+        with self._lock:
+            self.stats["verified_bytes"] += checked
+            self.stats["verify_failures"] += wrong
+        if wrong:
+            logger.error(
+                "NVMe KV %s job %d: %d of %d pieces differ between the device and VRAM",
+                "store" if is_store else "load",
+                job_id,
+                wrong,
+                len(pieces),
+            )
+
     def _run(
         self,
         job_id: int,
@@ -350,13 +403,35 @@ class NvmeDmabufWorker(OffloadingWorker):
             # the work that was on the compute stream at submission.
             ready.synchronize()
             began = time.monotonic()
-            requests = self._requests(self._pieces(device_ptrs, chunk_ids), is_store)
-            moved = sum(self._ring.transfer_many(requests))
+            pieces = self._pieces(device_ptrs, chunk_ids)
+            requests = self._requests(pieces, is_store, self._vectored)
+            try:
+                moved = sum(self._ring.transfer_many(requests))
+            except OSError as error:
+                refused = error.errno in (errno.EOPNOTSUPP, errno.EINVAL)
+                if not (self._vectored and refused):
+                    raise
+                # No vectored dma-buf I/O in this kernel, or none on this
+                # controller. A partly moved transfer is moved again, whole.
+                logger.warning(
+                    "NVMe KV offload: a vectored request was refused (%s); "
+                    "sending every contiguous run as its own request from here on",
+                    error,
+                )
+                self._vectored = False
+                self.stats["vectored"] = False
+                requests = self._requests(pieces, is_store, False)
+                moved = sum(self._ring.transfer_many(requests))
+            elapsed = time.monotonic() - began
+            if self._verify:
+                self._check(pieces, job_id, is_store)
             with self._lock:
                 self.stats["stores" if is_store else "loads"] += 1
                 self.stats["bytes"] += moved
                 self.stats["requests"] += len(requests)
                 self.stats["ranges"] += sum(len(r[2]) for r in requests)
+            if (self.stats["stores"] + self.stats["loads"]) % 8 == 0:
+                logger.info("NVMe KV offload: %s", self.stats)
             logger.debug(
                 "NVMe KV %s job %d: %d bytes, %d requests, %d ranges",
                 "store" if is_store else "load",
@@ -365,7 +440,7 @@ class NvmeDmabufWorker(OffloadingWorker):
                 len(requests),
                 sum(len(r[2]) for r in requests),
             )
-            return TransferResult(job_id, True, moved, time.monotonic() - began)
+            return TransferResult(job_id, True, moved, elapsed)
         except Exception:
             logger.exception(
                 "NVMe KV %s job %d failed", "store" if is_store else "load", job_id
@@ -459,6 +534,8 @@ class NvmeDmabufOffloadingSpec(CPUOffloadingSpec):
             self.num_chunks,
             self.kv_bytes_per_chunk,
             self.nvme_path,
+            vectored=bool(self.extra_config.get("vectored", True)),
+            verify=bool(self.extra_config.get("verify", False)),
         )
 
     def get_worker(self, kv_caches: CanonicalKVCaches) -> OffloadingWorker:

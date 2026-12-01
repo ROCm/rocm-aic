@@ -594,6 +594,63 @@ a VRAM descriptor list against a file descriptor list is the same shape. No
 NIXL plugin does dma-buf vectored I/O today; the one this repository builds,
 `AIS_MT`, issues a hipFile call per descriptor.
 
+## Real hardware: a drive without SGLs
+
+The emulated NVMe supports SGLs; many real drives do not. A Microchip
+`MTR_SLC_16GB` (`sgls 0`) was passed through to the guest beside the GPU, so
+that a command's data pointers are GPU bus addresses the drive itself reads
+and writes: PCIe peer to peer, with no copy and no emulation in the data
+path. The vLLM-only spec ran against it on three kernels:
+
+| Kernel | What a multi-range request does |
+| --- | --- |
+| 7.2.6 with the dma-buf `io_uring` backport only | no such request exists |
+| with `kernel/0001` | refused on a drive without SGLs |
+| with `kernel/0002` as well | built as a PRP list, when the ranges are whole pages |
+
+A PRP list is a list of pages that need not be adjacent; only the first may
+be entered part way and only the last left part way. KV blocks that are a
+whole number of pages (49,152 bytes a layer here, at page-aligned addresses)
+can therefore share a command without SGLs, which is what `0002` adds. On
+the first two kernels the worker falls back by itself to a request for every
+contiguous run of blocks, which the backport serves with PRPs on any drive.
+
+Freshly started, vLLM gives a sequence adjacent blocks, and nothing is
+scattered: every transfer was single-range requests, the backport-only
+kernel was enough, and the completions were exactly those of vLLM's
+`CPUOffloadingSpec`. To scatter the blocks the test sends eight prompts at
+once with `--long-prefill-token-threshold 64`, so that the sequences take
+blocks turn about. Worker rates, 3.3 GB loaded and 0.66 GB stored a run:
+
+| Kernel | Layout | Requests (ranges) | Load | Store |
+| --- | --- | --- | --- | --- |
+| backport only | layer-outermost | 30,030 (30,030) | 4.56 GB/s | 3.94 GB/s |
+| with `0001` | layer-outermost | 30,030 (30,030) | 4.58 GB/s | 3.51 GB/s |
+| with `0001` and `0002` | layer-outermost | 20,160 (30,090) | 4.55 GB/s | 4.16 GB/s |
+| backport only | block-outermost | 957 (957) | 5.20 GB/s | 4.30 GB/s |
+| with `0001` | block-outermost | 955 (955) | 5.22 GB/s | 4.30 GB/s |
+| with `0001` and `0002` | block-outermost | 625 (955) | 5.19 GB/s | 2.21 GB/s |
+
+What that says:
+
+- **No kernel patch of ours is needed for this to work on a PRP drive.** The
+  backport alone, which is what Linux 7.4 merged in a later revision, moves
+  scattered KV blocks between this drive and VRAM.
+- **Fewer requests bought nothing here.** Loads run at the same rate whether
+  a transfer is 957 requests or 625, 30,030 or 20,160: the drive sets it.
+  Stores vary from run to run (each figure is one run) and show no pattern.
+- **The data is right.** With the worker's `verify` option, which reads the
+  device extent back through host memory and compares it with the VRAM
+  ranges after every transfer, 1.98 GB of scattered transfers on each kernel
+  had no mismatch. Completions are not compared in these runs: batched with
+  different neighbours they are not reproducible to the token, with or
+  without offloading.
+- **The block-outermost layout is faster to load and slower to run.** One
+  dma-buf and long runs give 5.2 GB/s against 4.5, but a request served
+  from vLLM's own prefix cache took about twice as long under it as under
+  vLLM's default layout (0.11 s against 0.057 s), with this attention
+  backend.
+
 ## Inspecting dma-buf buffers
 
 [`tools/dmabuf_inspect.py`](tools/dmabuf_inspect.py) lists every dma-buf in a
@@ -720,4 +777,4 @@ buffer is, not where it stays.
 | `tools/` | `dmabuf_inspect.py`, which lists every dma-buf in a system with its backing, holders and physical addresses, and `dmabuf_zoo.py`, which makes some to look at |
 | `vllm-nvme/` | vLLM alone: an out-of-tree offloading spec that stores KV blocks on NVMe from VRAM, its runner and test |
 | `fleet-overlay.xml` | the `qemu-tool` fleet: GPU, NIC, QEMU NVMe, SPDK NVMe |
-| `kernel/`, `qemu/` | the two patches |
+| `kernel/`, `qemu/` | the kernel patches (vectored dma-buf requests, and PRP lists for them on drives without SGLs) and the QEMU fix |

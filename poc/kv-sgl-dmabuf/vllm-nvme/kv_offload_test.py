@@ -11,6 +11,11 @@ Against a running vLLM whose KV connector offloads blocks (to NVMe with
   3. several rounds of: drop vLLM's prefix cache (the offloaded copy stays),
      send each prompt again.
 
+--concurrency sends each pass's prompts side by side. Their sequences then
+take KV blocks turn about, so that a sequence's blocks are scattered through
+the cache instead of lying in a row, as they come to be in a server that has
+been running for a while.
+
 It passes when blocks were stored and loaded (vLLM's kv_offload counters),
 and every completion of step 3 is token for token the cold one. --save and
 --compare check one medium's log-probabilities against another's, which
@@ -25,6 +30,7 @@ import os
 import statistics
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "stack"))
 from kv_direct_test import http, metric, prompts  # noqa: E402
@@ -79,16 +85,22 @@ def main():
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--max-tokens", type=int, default=4)
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--concurrency", type=int, default=1, help="prompts sent at once in each pass")
     parser.add_argument("--save", help="write the summary and the last round's completions here")
     parser.add_argument("--compare", help="a summary another medium saved, to agree with exactly")
     args = parser.parse_args()
 
     texts = prompts(args.prompts, args.reps, args.seed)
+    pool = ThreadPoolExecutor(args.concurrency)
+
+    def one_pass():
+        return list(pool.map(lambda text: ask(args.vllm, args.model, text, args.max_tokens), texts))
+
     start = counters(args.vllm)
-    cold = [ask(args.vllm, args.model, text, args.max_tokens) for text in texts]
+    cold = one_pass()
     settle(args.vllm)
     stored = counters(args.vllm)
-    reference = [ask(args.vllm, args.model, text, args.max_tokens) for text in texts]
+    reference = one_pass()
 
     rounds = []
     for _ in range(args.rounds):
@@ -96,7 +108,7 @@ def main():
         if '"success":true' not in reply.replace(" ", ""):
             print(f"FAIL: reset_prefix_cache said {reply!r}")
             return 1
-        rounds.append([ask(args.vllm, args.model, text, args.max_tokens) for text in texts])
+        rounds.append(one_pass())
     final = counters(args.vllm)
 
     ok = True
@@ -111,7 +123,13 @@ def main():
     check(f"KV was offloaded ({stored_bytes / 1e6:.1f} MB stored)", stored_bytes > 0)
     check(f"KV came back from the offloaded copy ({loaded_bytes / 1e6:.1f} MB loaded)", loaded_bytes > 0)
     same = all(r["tokens"] == c["tokens"] for one in rounds for r, c in zip(one, cold))
-    check("every completion is token for token the cold one", same)
+    if args.concurrency == 1:
+        check("every completion is token for token the cold one", same)
+    else:
+        # Batched with different neighbours, a completion is not reproducible
+        # to the token, with or without offloading: check the bytes with the
+        # worker's "verify" option instead.
+        print(f"  note: completions {'match' if same else 'differ from'} the cold ones token for token (not required with --concurrency)")
     allowed = max(1e-2, 2 * drift(cold, reference))
     worst = max(drift(cold, one) for one in rounds)
     check(

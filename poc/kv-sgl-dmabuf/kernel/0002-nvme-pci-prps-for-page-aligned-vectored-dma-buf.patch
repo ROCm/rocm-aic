@@ -1,0 +1,171 @@
+# nvme-pci: PRPs for page-aligned vectored dma-buf requests
+#
+# Applies after 0001-vectored-dma-buf-registered-buffers.patch.
+#
+# 0001 always builds an SGL for a vectored dma-buf request and fails the
+# request on a controller without SGL support.  Many NVMe drives have none.
+# A PRP list can describe such a request too, as long as its ranges are whole
+# controller pages: a PRP list is a list of pages that need not be adjacent,
+# and only the first may be entered part way and only the last left part way.
+# The blocks of a KV cache are usually whole pages.
+#
+# On a controller without SGLs, build a PRP list from the request's ranges,
+# and refuse (BLK_STS_NOTSUPP) only a request with a range that starts or
+# ends inside a page other than at the request's own start and end.
+# Controllers with SGL support keep using SGLs for vectored requests.
+#
+# Run on a Microchip MTR_SLC_16GB (sgls 0) against a Radeon RX 9070 XT, both
+# passed through to a guest: 1.98 GB of scattered KV blocks stored and loaded
+# as multi-range requests, compared with VRAM byte for byte.
+diff --git a/drivers/nvme/host/pci.c b/drivers/nvme/host/pci.c
+index 6f1b30465..2bbf924ec 100644
+--- a/drivers/nvme/host/pci.c
++++ b/drivers/nvme/host/pci.c
+@@ -932,6 +932,135 @@ static blk_status_t nvme_rq_setup_dmabuf_map(struct request *req,
+ 	return BLK_STS_RESOURCE;
+ }
+ 
++/* The ranges of a vectored dma-buf request's payload, one at a time. */
++struct nvme_dmabuf_vec_iter {
++	const struct dma_buf_io_vec *vec;
++	unsigned int i;
++	u64 pos;		/* bytes of the concatenation still to skip */
++	u64 remaining;		/* payload bytes not yet handed out */
++};
++
++static bool nvme_dmabuf_vec_next(struct nvme_dmabuf_vec_iter *it, u64 *off,
++		u64 *len)
++{
++	while (it->remaining && it->i < it->vec->nr) {
++		u64 o = (unsigned long)it->vec->iov[it->i].iov_base;
++		u64 l = it->vec->iov[it->i].iov_len;
++
++		it->i++;
++		if (it->pos >= l) {
++			it->pos -= l;
++			continue;
++		}
++		o += it->pos;
++		l = min(l - it->pos, it->remaining);
++		it->pos = 0;
++		it->remaining -= l;
++		*off = o;
++		*len = l;
++		return true;
++	}
++	return false;
++}
++
++/*
++ * PRPs for a vectored dma-buf request. A PRP list is a list of pages, of
++ * which only the first may be entered part way and only the last left part
++ * way. So the ranges may lie anywhere in the dma-buf, but every one has to
++ * start and end on a controller page boundary, bar the start of the first
++ * and the end of the last. Ranges that are whole pages, as the blocks of a
++ * KV cache usually are, qualify; anything else needs SGLs and is refused.
++ */
++static blk_status_t nvme_rq_setup_dmabuf_map_vec(struct request *req,
++		struct nvme_queue *nvmeq)
++{
++	const u64 mask = NVME_CTRL_PAGE_SIZE - 1;
++	struct nvme_iod *iod = blk_mq_rq_to_pdu(req);
++	struct bio *bio = req->bio;
++	struct nvme_dmabuf_map *map = nvme_req_to_map(req);
++	dma_addr_t *dma_list = map->dma_list;
++	struct nvme_dmabuf_vec_iter it = {
++		.vec = bio->bi_dmabuf_vec,
++		.pos = bio->bi_iter.bi_bvec_done,
++		.remaining = blk_rq_payload_bytes(req),
++	};
++	unsigned int nr_pages = 0, page = 0, i = 0;
++	u64 prp1_dma = 0, prp2_dma = 0, off, len;
++	__le64 *prp_list = NULL;
++	dma_addr_t prp_dma;
++	bool first = true;
++
++	while (nvme_dmabuf_vec_next(&it, &off, &len)) {
++		if (!first && (off & mask))
++			return BLK_STS_NOTSUPP;
++		if (it.remaining && ((off + len) & mask))
++			return BLK_STS_NOTSUPP;
++		nr_pages += DIV_ROUND_UP((off & mask) + len,
++					 NVME_CTRL_PAGE_SIZE);
++		first = false;
++	}
++	if (it.remaining || !nr_pages)
++		return BLK_STS_IOERR;
++
++	if (nr_pages > 2) {
++		if (nr_pages - 1 <= NVME_SMALL_POOL_SIZE / sizeof(__le64))
++			iod->flags |= IOD_SMALL_DESCRIPTOR;
++		prp_list = dma_pool_alloc(nvme_dma_pool(nvmeq, iod), GFP_ATOMIC,
++				&prp_dma);
++		if (!prp_list)
++			return BLK_STS_RESOURCE;
++		iod->descriptors[iod->nr_descriptors++] = prp_list;
++		prp2_dma = prp_dma;
++	}
++
++	it.i = 0;
++	it.pos = bio->bi_iter.bi_bvec_done;
++	it.remaining = blk_rq_payload_bytes(req);
++	while (nvme_dmabuf_vec_next(&it, &off, &len)) {
++		unsigned int n = DIV_ROUND_UP((off & mask) + len,
++					      NVME_CTRL_PAGE_SIZE);
++		u64 idx = off / NVME_CTRL_PAGE_SIZE;
++		unsigned int k;
++
++		for (k = 0; k < n; k++, page++) {
++			u64 dma_addr = dma_list[idx + k];
++
++			if (!page) {
++				prp1_dma = dma_addr + (off & mask);
++				continue;
++			}
++			if (nr_pages == 2) {
++				prp2_dma = dma_addr;
++				continue;
++			}
++			if (i == NVME_CTRL_PAGE_SIZE >> 3) {
++				__le64 *old_prp_list = prp_list;
++
++				prp_list = dma_pool_alloc(
++						nvmeq->descriptor_pools.large,
++						GFP_ATOMIC, &prp_dma);
++				if (!prp_list)
++					goto free_prps;
++				iod->descriptors[iod->nr_descriptors++] =
++					prp_list;
++				prp_list[0] = old_prp_list[i - 1];
++				old_prp_list[i - 1] = cpu_to_le64(prp_dma);
++				i = 1;
++			}
++			prp_list[i++] = cpu_to_le64(dma_addr);
++		}
++	}
++
++	iod->cmd.common.dptr.prp1 = cpu_to_le64(prp1_dma);
++	iod->cmd.common.dptr.prp2 = cpu_to_le64(prp2_dma);
++	return BLK_STS_OK;
++free_prps:
++	iod->cmd.common.dptr.prp1 = cpu_to_le64(prp1_dma);
++	iod->cmd.common.dptr.prp2 = cpu_to_le64(prp2_dma);
++	nvme_free_descriptors(req);
++	return BLK_STS_RESOURCE;
++}
++
+ static void nvme_free_prps(struct request *req, unsigned int attrs)
+ {
+ 	struct nvme_iod *iod = blk_mq_rq_to_pdu(req);
+@@ -1386,9 +1515,9 @@ static blk_status_t nvme_rq_setup_dmabuf(struct request *req,
+ 	unsigned int entries;
+ 	size_t avg_seg;
+ 
+-	/* PRPs cannot describe ranges that start and end inside a page. */
++	/* Without SGLs a vectored request needs ranges that are whole pages. */
+ 	if (use_sgl == SGL_UNSUPPORTED)
+-		return vectored ? BLK_STS_NOTSUPP :
++		return vectored ? nvme_rq_setup_dmabuf_map_vec(req, nvmeq) :
+ 			nvme_rq_setup_dmabuf_map(req, nvmeq);
+ 
+ 	entries = nvme_pci_dmabuf_sgl_nents(req);
