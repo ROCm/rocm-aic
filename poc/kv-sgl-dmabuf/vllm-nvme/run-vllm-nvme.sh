@@ -7,6 +7,10 @@
 # MEDIUM:
 #   nvme   kv_nvme_offload.spec: VRAM to the NVMe device and back, by dma-buf
 #   cpu    vLLM's CPUOffloadingSpec: VRAM to pinned host memory and back
+#   multi  both at once, as children of vLLM's MultiConnector, in the order
+#          AIC_ORDER gives (default cpu,nvme): every chunk is saved to both,
+#          and loaded from the first that has it.  AIC_CPU_BYTES sizes the
+#          host memory, so that it can be made too small to hold everything.
 #
 # With vLLM's extensible KV cache, its default, the nvme medium needs the
 # connector subclass that makes the cache exportable; AIC_EXPORTABLE_KV=0
@@ -24,7 +28,7 @@
 # Logs go to /var/log/kvsgl-stack/NAME (NAME defaults to vllm-MEDIUM).
 set -euo pipefail
 
-medium=${1:?usage: run-vllm-nvme.sh nvme|cpu [NAME]}
+medium=${1:?usage: run-vllm-nvme.sh nvme|cpu|multi [NAME]}
 name=${2:-vllm-$medium}
 here=$(cd "$(dirname "$0")" && pwd)
 venv=${AIC_VENV:-/opt/aic-venv}
@@ -41,25 +45,40 @@ export PYTHONHASHSEED=0 PYTHONUNBUFFERED=1
 export ROCR_VISIBLE_DEVICES=0 HIP_VISIBLE_DEVICES=0
 export HF_HOME=${AIC_HF_HOME:-/home/ubuntu/hf-home} HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
 
-extra="\"block_size\":$chunk"
-case "$medium" in
-nvme)
+nvme_child() {
+    local path extra
     path=${AIC_NVME_PATH:-/dev/$(lsblk -d -n -o NAME,MODEL | awk '/QEMU NVMe/ { print $1; exit }')}
     mountpoint -q /mnt/slab && umount /mnt/slab
-    extra+=",\"spec_name\":\"NvmeDmabufOffloadingSpec\",\"spec_module_path\":\"kv_nvme_offload.spec\""
+    extra="\"block_size\":$chunk,\"spec_name\":\"NvmeDmabufOffloadingSpec\""
+    extra+=",\"spec_module_path\":\"kv_nvme_offload.spec\""
     extra+=",\"nvme_path\":\"$path\",\"nvme_bytes_to_use\":$bytes"
     [ -n "${AIC_VECTORED:-}" ] && extra+=",\"vectored\":$AIC_VECTORED"
     [ -n "${AIC_VERIFY:-}" ] && extra+=",\"verify\":$AIC_VERIFY"
+    # The stock connector, unless the extensible KV cache has to be exportable.
+    local connector='"kv_connector":"OffloadingConnector"'
+    if [ "${AIC_EXPORTABLE_KV:-1}" = 1 ]; then
+        connector='"kv_connector":"NvmeOffloadingConnector","kv_connector_module_path":"kv_nvme_offload.connector"'
+    fi
+    echo "{$connector,\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{$extra}}"
+}
+cpu_child() {
+    local extra="\"block_size\":$chunk,\"spec_name\":\"CPUOffloadingSpec\""
+    extra+=",\"cpu_bytes_to_use\":${AIC_CPU_BYTES:-$bytes}"
+    echo "{\"kv_connector\":\"OffloadingConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{$extra}}"
+}
+case "$medium" in
+nvme) kv_config=$(nvme_child) ;;
+cpu) kv_config=$(cpu_child) ;;
+multi)
+    children=
+    for child in $(echo "${AIC_ORDER:-cpu,nvme}" | tr , ' '); do
+        children+="${children:+,}$("${child}_child")"
+    done
+    kv_config="{\"kv_connector\":\"MultiConnector\",\"kv_role\":\"kv_both\","
+    kv_config+="\"kv_connector_extra_config\":{\"connectors\":[$children]}}"
     ;;
-cpu) extra+=",\"spec_name\":\"CPUOffloadingSpec\",\"cpu_bytes_to_use\":$bytes" ;;
 *) echo "unknown medium $medium" >&2; exit 2 ;;
 esac
-# The stock connector, unless the extensible KV cache has to be exportable.
-connector='"kv_connector":"OffloadingConnector"'
-if [ "$medium" = nvme ] && [ "${AIC_EXPORTABLE_KV:-1}" = 1 ]; then
-    connector='"kv_connector":"NvmeOffloadingConnector","kv_connector_module_path":"kv_nvme_offload.connector"'
-fi
-kv_config="{$connector,\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{$extra}}"
 kernel_config='{"enable_jit_warmup":false,"enable_cutedsl_warmup":false,"enable_flashinfer_autotune":false}'
 
 # shellcheck disable=SC2329  # invoked by the EXIT trap

@@ -651,6 +651,41 @@ What that says:
   vLLM's default layout (0.11 s against 0.057 s), with this attention
   backend.
 
+## Stacking with the host-memory spec
+
+`OffloadingConnector` takes one spec, so host memory and NVMe are
+alternatives. vLLM's `MultiConnector` can run two connectors at once: it
+saves to all of them and loads from the first that has the chunk.
+`run-vllm-nvme.sh multi` runs `CPUOffloadingSpec` and the NVMe spec that way,
+in the order `AIC_ORDER` gives. Against the PRP drive, with vLLM's plain KV
+cache, every combination returned the same log-probabilities as
+`CPUOffloadingSpec` alone:
+
+| Order | Sizes | Loads served by | NVMe written |
+| --- | --- | --- | --- |
+| host memory, NVMe | both hold everything | host memory, 26.6 GB/s | 0.66 GB |
+| host memory, NVMe | host memory holds 3 prompts of 8 | NVMe, 4.9 GB/s | 0.66 GB |
+| NVMe, host memory | both hold everything | NVMe, 4.9 GB/s | 0.66 GB |
+| NVMe, host memory | NVMe holds 3 prompts of 8 | host memory, 26.6 GB/s | 4.62 GB |
+
+It works, in either order, but it is two caches side by side and not a
+hierarchy:
+
+- **Every chunk is written to both.** Nothing moves from one to the other.
+- **A first tier too small for the working set serves nothing.** The test
+  walks eight prompts in a cycle and the first tier holds three, so by the
+  time a prompt comes round again its chunks have been evicted: LRU against
+  a cycle longer than the cache.
+- **A chunk loaded from one child is stored again by the other.** With the
+  small NVMe tier first, the drive took 4.62 GB of writes for 0.66 GB of KV
+  over five rounds.
+- **The children must be the same connector class.** `MultiConnector` builds
+  Prometheus metrics once per class, and with the `NvmeOffloadingConnector`
+  subclass as one child vLLM fails at start-up on duplicated metric names.
+  The stock class cannot make the extensible KV cache exportable, so this
+  ran with the plain KV cache only. The metrics that result are shared: the
+  two children cannot be told apart in them.
+
 ## Inspecting dma-buf buffers
 
 [`tools/dmabuf_inspect.py`](tools/dmabuf_inspect.py) lists every dma-buf in a
