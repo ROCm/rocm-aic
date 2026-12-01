@@ -111,6 +111,10 @@ variable "KVBENCH_LMCACHE_VERSION" { default = "0.5.6" }
 # Benchmark client image (no ROCm dependency).  aiperf is pinned to the release
 # benchmarks/agentx/ was run against: its flags and record layout move.
 variable "AIPERF_VERSION"        { default = "0.13.0" }
+# The client the published AgentX results are produced with (InferenceX's
+# infx/bench/agentic/requirements.txt).  It bundles its own aiperf, which alone
+# defines the `agentx` scenario, so it gets its own virtualenv.
+variable "AGENTX_HARNESS_VERSION" { default = "1.0.14" }
 # A commit: agent-kv has no tags.
 variable "AGENT_KV_GIT_URL"      { default = "https://github.com/sbates130272/agent-kv" }
 variable "AGENT_KV_REF"          { default = "19fcc86be6e267839889567ce5d20dd0fed6bbaf" }
@@ -610,6 +614,7 @@ target "client" {
                       AIC_IMAGE_PREFIX == "" ? ["aic-client:latest"] : [])
   args = {
     AIPERF_VERSION   = AIPERF_VERSION
+    AGENTX_HARNESS_VERSION = AGENTX_HARNESS_VERSION
     AGENT_KV_GIT_URL = AGENT_KV_GIT_URL
     AGENT_KV_REF     = AGENT_KV_REF
   }

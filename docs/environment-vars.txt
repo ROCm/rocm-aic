@@ -61,6 +61,7 @@ RDMA_EXPORTER_VERSION: `rdma_exporter` release packaged into the RDMA exporter i
 KVBENCH_REF: KVBench commit
 KVBENCH_LMCACHE_VERSION: LMCache release (from `PyPI`) installed into the KVBench image. Not `LMCACHE_REF`: KVBench pins its own compatible range
 AIPERF_VERSION: `aiperf` release installed into the `aic-client` image, in its own virtualenv; `latest` takes whatever `PyPI` serves on the day of the build
+AGENTX_HARNESS_VERSION: `agentx-harness` release installed into the `aic-client` image, in its own virtualenv, as `agentx`. The client the published AgentX results are produced with; it bundles its own `aiperf`, which alone defines the `agentx` scenario
 AGENT_KV_REF: agent-kv commit installed into the `aic-client` image. A SHA, because agent-kv has no tags
 
 [repositories]
@@ -304,6 +305,7 @@ AIC_KVBENCH_TIME: `make cliff-kvbench-submit`: job time limit
 
 [agentx]
 AGENTX_MODEL: Served model name in the requests. Empty takes the model the endpoint reports
+AGENTX_SCENARIO: Scenario and client `make agentx-run` uses: `agentx` (the `agentx-harness` client, what the published results are measured with) or `inferencex-agentx-mvp` (upstream `aiperf`, a stricter replay whose numbers do not compare with published ones)
 AGENTX_TOKENIZER: Hugging Face tokenizer `aiperf` counts tokens with. Empty means the model
 AGENTX_CONCURRENCY: Trajectories replayed at once by `make agentx-run`. Each is one recorded agent session, subagent fan-out included
 AGENTX_CONCURRENCIES: Space-separated concurrency levels `make agentx-sweep` runs in turn

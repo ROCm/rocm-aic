@@ -140,6 +140,7 @@ keeps equal to bake's.
 | `KVBENCH_REF` | `177cf4e7c46ece8e03a701f89b60cd3a329f45fd` | `docker/docker-bake.hcl` | KVBench commit |
 | `KVBENCH_LMCACHE_VERSION` | `0.5.6` | `docker/docker-bake.hcl` | LMCache release (from `PyPI`) installed into the KVBench image. Not `LMCACHE_REF`: KVBench pins its own compatible range |
 | `AIPERF_VERSION` | `0.13.0` | `docker/docker-bake.hcl` | `aiperf` release installed into the `aic-client` image, in its own virtualenv; `latest` takes whatever `PyPI` serves on the day of the build |
+| `AGENTX_HARNESS_VERSION` | `1.0.14` | `docker/docker-bake.hcl` | `agentx-harness` release installed into the `aic-client` image, in its own virtualenv, as `agentx`. The client the published AgentX results are produced with; it bundles its own `aiperf`, which alone defines the `agentx` scenario |
 | `AGENT_KV_REF` | `19fcc86be6e267839889567ce5d20dd0fed6bbaf` | `docker/docker-bake.hcl` | agent-kv commit installed into the `aic-client` image. A SHA, because agent-kv has no tags |
 <!-- END generated:pins -->
 
@@ -545,18 +546,19 @@ directly. They also read `AIC_CLIENT_IMAGE` (the image `aiperf` runs from),
 | Variable | Default | Owner | Description |
 | --- | --- | --- | --- |
 | `AGENTX_MODEL` | `${VLLM_MODEL:-}` | `benchmarks/agentx/run_agentx.sh` | Served model name in the requests. Empty takes the model the endpoint reports |
+| `AGENTX_SCENARIO` | `agentx` | `benchmarks/agentx/run_agentx.sh` | Scenario and client `make agentx-run` uses: `agentx` (the `agentx-harness` client, what the published results are measured with) or `inferencex-agentx-mvp` (upstream `aiperf`, a stricter replay whose numbers do not compare with published ones) |
 | `AGENTX_TOKENIZER` | (empty) | `benchmarks/agentx/run_agentx.sh` | Hugging Face tokenizer `aiperf` counts tokens with. Empty means the model |
 | `AGENTX_CONCURRENCY` | `2` | `benchmarks/agentx/run_agentx.sh` | Trajectories replayed at once by `make agentx-run`. Each is one recorded agent session, subagent fan-out included |
 | `AGENTX_CONCURRENCIES` | `1 2 4` | `benchmarks/agentx/overnight_sweep.sh` | Space-separated concurrency levels `make agentx-sweep` runs in turn |
-| `AGENTX_DURATION` | `1800` | `benchmarks/agentx/run_agentx.sh` | Benchmark duration, seconds. Under 900 the scenario's lock is overridden and the run is not a valid AgentX submission |
+| `AGENTX_DURATION` | `3600` | `benchmarks/agentx/run_agentx.sh` | Benchmark duration, seconds. Under 900 the scenario's lock is overridden and the run is not a valid AgentX submission |
 | `AGENTX_MAX_CONTEXT` | (empty) | `benchmarks/agentx/run_agentx.sh` | Traces whose peak prompt plus output exceeds this many tokens are dropped. Empty takes the served model's `max_model_len` |
 | `AGENTX_DATASET` | `semianalysis_cc_traces_weka_062126` | `benchmarks/agentx/run_agentx.sh` | `aiperf` public dataset alias that is replayed when no local corpus is given |
 | `AGENTX_CORPUS` | (empty) | `benchmarks/agentx/run_agentx.sh` | Local `weka-trace` directory to replay instead of `AGENTX_DATASET`. Not a valid AgentX submission |
 | `AGENTX_CORPUS_SCALE` | `8` | `benchmarks/agentx/scaled_corpus.sh` | Divisor of the scaled corpus: every token count of the source traces is divided by it. `make agentx-corpus` generates that corpus. `make agentx-run` leaves it empty, which replays `AGENTX_DATASET` as recorded; when set, it replays the scaled corpus, generating it first if needed. A scaled corpus is an AgentX-shaped workload, not the AgentX benchmark |
 | `AGENTX_CORPUS_DATASET` | `semianalysisai/cc-traces-weka-062126` | `benchmarks/agentx/scaled_corpus.sh` | Hugging Face dataset repo the scaled corpus is derived from |
 | `AGENTX_CORPUS_CACHE` | `${HOME}/.cache/aic-agentx` | `benchmarks/agentx/scaled_corpus.sh` | Directory holding the scaled corpora, one directory per dataset and divisor |
-| `AGENTX_SEED` | `42` | `benchmarks/agentx/run_agentx.sh` | `aiperf` random seed: trajectory order and start offsets |
-| `AGENTX_SLICE_DURATION` | `30` | `benchmarks/agentx/run_agentx.sh` | Width of the time slices in the `aiperf` export, seconds |
+| `AGENTX_SEED` | (empty) | `benchmarks/agentx/run_agentx.sh` | `aiperf` random seed: trajectory order and start offsets |
+| `AGENTX_SLICE_DURATION` | (empty) | `benchmarks/agentx/run_agentx.sh` | Width of the time slices in the `aiperf` export, seconds |
 | `AGENTX_SERVER_METRICS` | (empty) | `benchmarks/agentx/run_agentx.sh` | Space-separated Prometheus `/metrics` URLs `aiperf` records besides the endpoint's own. Empty means the stack's LMCache metrics port on the `aic` bridge, or nothing when `BENCH_ENDPOINT` is set; `none` disables it |
 | `AGENTX_EXTRA_ARGS` | (empty) | `benchmarks/agentx/run_agentx.sh` | Space-separated arguments appended to `aiperf profile` |
 | `AGENTX_ARGS` | (empty) | `mk/bench.mk` | Options `make agentx-run` and `make agentx-sweep` pass to `benchmarks/agentx/run_agentx.sh`, e.g. `--dry-run` |

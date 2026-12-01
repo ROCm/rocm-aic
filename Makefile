@@ -586,6 +586,7 @@ list-vars:
 	@printf '  $(_AIC_G)%-38s$(_AIC_R) %s\n' \
 	    'AIC_CLIENT_IMAGE' '$(call _or_compose_default,AIC_CLIENT_IMAGE)' \
 	    'AIPERF_VERSION' '$(or $(AIPERF_VERSION),<bake default>)' \
+	    'AGENTX_HARNESS_VERSION' '$(or $(AGENTX_HARNESS_VERSION),<bake default>)' \
 	    'AGENT_KV_REF' '$(or $(AGENT_KV_REF),<bake default>)' \
 	    'BENCH' '$(BENCH)' \
 	    'BENCH_ARGS' '$(or $(BENCH_ARGS),<none>)' \

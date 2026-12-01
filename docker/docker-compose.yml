@@ -653,6 +653,7 @@ services:
       dockerfile: docker/client/Dockerfile
       args:
         AIPERF_VERSION: ${AIPERF_VERSION:-0.13.0}
+        AGENTX_HARNESS_VERSION: ${AGENTX_HARNESS_VERSION:-1.0.14}
         AGENT_KV_GIT_URL: ${AGENT_KV_GIT_URL:-https://github.com/sbates130272/agent-kv}
         AGENT_KV_REF: ${AGENT_KV_REF:-19fcc86be6e267839889567ce5d20dd0fed6bbaf}
     image: ${AIC_CLIENT_IMAGE:-aic-client:latest}
