@@ -10,8 +10,12 @@
 # accuracy gate) stays out because it pulls in torch.
 #
 #   /opt/aic/venv         the benchmark scripts' dependencies and agent-kv
-#   /opt/aic/aiperf-venv  aiperf (AgentX), apart so that its pins cannot clash
+#   /opt/aic/aiperf-venv  upstream aiperf, apart so that its pins cannot clash
 #                         with the main venv; on PATH as `aiperf`
+#   /opt/aic/agentx-venv  agentx-harness, the client of the published AgentX
+#                         results; it ships its own aiperf package, so it
+#                         cannot share a venv with the one above; on PATH as
+#                         `agentx`
 #   /opt/aic/benchmarks   the repo's benchmarks/ as of the build; a checkout
 #                         bind-mounted at /repo takes precedence over it
 #
@@ -28,6 +32,7 @@ FROM python:3.12-slim
 # also builds this image (the `client` service) and passes its own; they must
 # equal bake's, which tests/test_aic_bake_env.py checks.
 ARG AIPERF_VERSION=0.13.0
+ARG AGENTX_HARNESS_VERSION=1.0.14
 ARG AGENT_KV_GIT_URL=https://github.com/sbates130272/agent-kv
 ARG AGENT_KV_REF=19fcc86be6e267839889567ce5d20dd0fed6bbaf
 
@@ -58,6 +63,11 @@ RUN python -m venv /opt/aic/aiperf-venv \
          /opt/aic/aiperf-venv/bin/pip install "aiperf[otel]==${AIPERF_VERSION}"; \
        fi \
     && ln -s /opt/aic/aiperf-venv/bin/aiperf /usr/local/bin/aiperf
+
+RUN python -m venv /opt/aic/agentx-venv \
+    && /opt/aic/agentx-venv/bin/pip install \
+        "agentx-harness==${AGENTX_HARNESS_VERSION}" 'datasets>=4.7.0' \
+    && ln -s /opt/aic/agentx-venv/bin/agentx /usr/local/bin/agentx
 
 # The container runs as whatever uid the caller picks, which has no passwd
 # entry and owns nothing in the image: every path a tool writes by default
