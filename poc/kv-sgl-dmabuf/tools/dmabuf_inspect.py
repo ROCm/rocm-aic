@@ -310,17 +310,12 @@ def size_text(nbytes):
     return f"{nbytes} B"
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--phys", action="store_true", help="find the physical addresses under each buffer")
-    parser.add_argument("--layout", action="store_true", help="--phys, as one table in physical address order")
-    parser.add_argument("--samples", type=int, default=1024, help="pages to sample per buffer for --phys")
-    parser.add_argument("--pid", type=int, help="only buffers this process holds")
-    parser.add_argument("--exporter", help="only buffers from this exporter")
-    parser.add_argument("--name", help="only buffers whose name contains this")
-    parser.add_argument("--json", action="store_true")
-    args = parser.parse_args()
+def collect(phys=False, samples=1024, pid=None, exporter=None, name=None):
+    """Every dma-buf in the system, as a list of dicts; see the module docstring.
 
+    Each has size, count, exporter, ino, name, attached, holders, class
+    (system, driver-system, device or driver) and backing, and with phys
+    either extents and sampled_every_pages or phys_error."""
     buffers = bufinfo()
     complete = buffers is not None
     if not complete:
@@ -329,26 +324,25 @@ def main():
     holders(buffers, complete)
     objects = amdgpu_objects()
     heaps = set(os.listdir("/dev/dma_heap")) if os.path.isdir("/dev/dma_heap") else set()
-    args.phys = args.phys or args.layout
-    bars = pci_bars() if args.phys else []
+    bars = pci_bars() if phys else []
 
     chosen = []
     for buffer in sorted(buffers.values(), key=lambda b: b["ino"]):
-        if args.pid is not None and args.pid not in [h["pid"] for h in buffer["holders"]]:
+        if pid is not None and pid not in [h["pid"] for h in buffer["holders"]]:
             continue
-        if args.exporter and buffer["exporter"] != args.exporter:
+        if exporter and buffer["exporter"] != exporter:
             continue
-        if args.name and args.name not in buffer["name"]:
+        if name and name not in buffer["name"]:
             continue
         buffer["class"], buffer["backing"] = classify(buffer, objects, heaps)
         chosen.append(buffer)
 
-    if args.phys:
+    if phys:
         trace = FrameTrace()
         mapped = []
         for buffer in chosen:
             try:
-                mapped.append((buffer, *touch(buffer, args.samples)))
+                mapped.append((buffer, *touch(buffer, samples)))
             except OSError as error:
                 buffer["phys_error"] = f"cannot map it: {error}"
         frames = trace.finish()
@@ -372,6 +366,23 @@ def main():
                 elif "system RAM" not in places:
                     buffer["class"] = "device"
                     buffer["backing"] = f"device memory, by its addresses: {', '.join(sorted(places))}"
+    return chosen
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--phys", action="store_true", help="find the physical addresses under each buffer")
+    parser.add_argument("--layout", action="store_true", help="--phys, as one table in physical address order")
+    parser.add_argument("--samples", type=int, default=1024, help="pages to sample per buffer for --phys")
+    parser.add_argument("--pid", type=int, help="only buffers this process holds")
+    parser.add_argument("--exporter", help="only buffers from this exporter")
+    parser.add_argument("--name", help="only buffers whose name contains this")
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+
+    chosen = collect(
+        phys=args.phys or args.layout, samples=args.samples, pid=args.pid, exporter=args.exporter, name=args.name
+    )
 
     if args.json:
         json.dump(chosen, sys.stdout, indent=1)

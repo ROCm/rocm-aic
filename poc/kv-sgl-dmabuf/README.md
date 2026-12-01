@@ -770,6 +770,26 @@ a few minutes later, after vLLM had filled VRAM. Nothing had it pinned;
 presumably the driver evicted it. An address from this tool is where a
 buffer is, not where it stays.
 
+### Watching it: Prometheus and Grafana
+
+[`tools/dmabuf_exporter.py`](tools/dmabuf_exporter.py) serves what the
+inspector finds as Prometheus metrics: every dma-buf by exporter and backing,
+each named buffer's size, holders and attached devices, the physical extents
+from a background scan, a map of which 256 MiB slices of the GPU's BAR hold
+KV cache, VRAM in use, and the read and write counters of the NVMe devices.
+[`monitoring/`](monitoring/) is a Prometheus and a Grafana for it, with one
+dashboard: counts and rates at the top, NVMe traffic to and from VRAM, the
+VRAM map now and over time, and a table of the KV buffers.
+
+```bash
+sudo tools/dmabuf_exporter.py &              # where the GPU is; port 9105
+docker compose -f monitoring/docker-compose.yml up -d   # Grafana on localhost:3300
+```
+
+The exporter, the scrape and the dashboard's queries have run end to end
+against the passthrough guest. The dashboard has not yet been seen with a
+KV cache in it.
+
 ## Limits
 
 - **One SGL segment a command.** A request is split at `max_segments` ranges
@@ -809,7 +829,8 @@ buffer is, not where it stays.
 | `stack/` | the full-stack run: LMCache and vLLM in the guest, the KV round-trip test and the load-path benchmark |
 | `ipc/ipc_dmabuf_test.py` | the micro-test as two Python processes |
 | `passthrough/` | booting the guest with a real GPU passed through, and preparing it |
-| `tools/` | `dmabuf_inspect.py`, which lists every dma-buf in a system with its backing, holders and physical addresses, and `dmabuf_zoo.py`, which makes some to look at |
+| `tools/` | `dmabuf_inspect.py`, which lists every dma-buf in a system with its backing, holders and physical addresses; `dmabuf_exporter.py`, the same as Prometheus metrics; and `dmabuf_zoo.py`, which makes some to look at |
+| `monitoring/` | Prometheus, Grafana and a dashboard for the exporter |
 | `vllm-nvme/` | vLLM alone: an out-of-tree offloading spec that stores KV blocks on NVMe from VRAM, its runner and test |
 | `fleet-overlay.xml` | the `qemu-tool` fleet: GPU, NIC, QEMU NVMe, SPDK NVMe |
 | `kernel/`, `qemu/` | the kernel patches (vectored dma-buf requests, and PRP lists for them on drives without SGLs) and the QEMU fix |

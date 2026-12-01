@@ -1,0 +1,6 @@
+# Scrape targets; edit the ports if the exporter or vLLM are forwarded to
+# other ones.  Prometheus re-reads this file while running.
+- targets: ["127.0.0.1:9105"]
+  labels: {job: dmabuf}
+- targets: ["127.0.0.1:8000"]
+  labels: {job: vllm}

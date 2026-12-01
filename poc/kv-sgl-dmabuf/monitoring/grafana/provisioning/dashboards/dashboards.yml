@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: kv-dmabuf
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,0 +1,38 @@
+# Prometheus and Grafana for watching the KV cache's dma-bufs.
+#
+# Both use the host's network and listen on localhost only.  Prometheus
+# scrapes two targets on localhost: the dma-buf exporter
+# (tools/dmabuf_exporter.py, DMABUF_EXPORTER, default port 9105) and vLLM's
+# own /metrics (VLLM_METRICS, default port 8000).  When those run in a guest,
+# forward the ports first:
+#
+#   ssh -N -L 9105:localhost:9105 -L 8000:localhost:8000 <guest>
+#
+#   docker compose up -d      # Grafana: http://localhost:${GRAFANA_PORT:-3300}
+name: kv-dmabuf-monitoring
+services:
+  prometheus:
+    image: ${AIC_PROM_IMAGE:-prom/prometheus:v3.14.0}
+    network_mode: host
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.listen-address=127.0.0.1:${PROMETHEUS_PORT:-9390}
+      - --storage.tsdb.retention.time=2d
+      - --enable-feature=promql-experimental-functions
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ${TARGETS_DIR:-./targets}:/etc/prometheus/targets:ro
+  grafana:
+    image: ${AIC_GRAFANA_IMAGE:-grafana/grafana:13.2.2}
+    network_mode: host
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: ${GRAFANA_PORT:-3300}
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/kv-dmabuf.json
+      PROMETHEUS_URL: http://127.0.0.1:${PROMETHEUS_PORT:-9390}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
