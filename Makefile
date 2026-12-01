@@ -282,7 +282,17 @@ LMCACHE_LAZY_OFFLOAD ?= true
 # LMCACHE_USE_VMM_API=true requires patches/vllm/02-vllm-rocm-extensible-kv-fd-exporter.patch
 # in the build; without it vLLM v0.34.0 refuses VMM IPC on ROCm at startup.
 LMCACHE_USE_VMM_API ?= false
-_MP_CONNECTOR_JSON := {"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"tcp://localhost","lmcache.mp.port":$(LMCACHE_PORT),"lmcache.mp.use_vmm_api":$(LMCACHE_USE_VMM_API),"lmcache.mp.lazy_offload":$(LMCACHE_LAZY_OFFLOAD),"lmcache.mp.lazy_offload_policy":"EVICTION_AWARE","lmcache.mp.lazy_offload_max_deferral_seconds":30.0,"lmcache.mp.save_decode_cache":true}}
+# Seconds a deferred store may wait before it is sent to LMCache whether or not
+# its GPU blocks are about to be evicted.  0 stores on eviction only, so L1
+# holds what the GPU has dropped rather than a copy of what it still has.
+LMCACHE_LAZY_OFFLOAD_MAX_DEFERRAL ?= 30.0
+# Scheduler steps of lookahead before a block counts as about to be evicted,
+# and the cap on stores one step may release.  With a 0 deadline every store
+# races the GPU's block recycling, and these two set how early and how fast
+# the drain runs: raise them if the offload ledger reports dropped_evicted.
+LMCACHE_LAZY_OFFLOAD_HORIZON_STEPS ?= 2.5
+LMCACHE_LAZY_OFFLOAD_MAX_DRAIN_PER_STEP ?= 64
+_MP_CONNECTOR_JSON := {"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"tcp://localhost","lmcache.mp.port":$(LMCACHE_PORT),"lmcache.mp.use_vmm_api":$(LMCACHE_USE_VMM_API),"lmcache.mp.lazy_offload":$(LMCACHE_LAZY_OFFLOAD),"lmcache.mp.lazy_offload_policy":"EVICTION_AWARE","lmcache.mp.lazy_offload_max_deferral_seconds":$(LMCACHE_LAZY_OFFLOAD_MAX_DEFERRAL),"lmcache.mp.lazy_offload_horizon_steps":$(LMCACHE_LAZY_OFFLOAD_HORIZON_STEPS),"lmcache.mp.lazy_offload_max_drain_per_step":$(LMCACHE_LAZY_OFFLOAD_MAX_DRAIN_PER_STEP),"lmcache.mp.save_decode_cache":true}}
 KV_TRANSFER_ARG    ?= --kv-transfer-config '$(_MP_CONNECTOR_JSON)'
 export KV_TRANSFER_ARG
 
