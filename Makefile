@@ -469,6 +469,16 @@ help:
 	    'make test-emulate-local' 'Bring up vllm-emulator, assert completion + hook active' \
 	    'make capture-profile-local' 'Capture profile pack from real GPU serve (requires /dev/kfd)' \
 	    'make test-rocjitsu-local' 'Boot QEMU VM with emulated gfx1250, run vllm-reset-test'
+	@printf '\n$(_AIC_B)$(_AIC_X)MULTI-NODE (docs/MULTI_NODE.md)$(_AIC_R)\n'
+	@printf '  $(_AIC_G)%-32s$(_AIC_R) %s\n' \
+	    'make fleet-all' 'Boot 9 QEMU nodes, serve AIC on each, route with llm-d, test' \
+	    'make fleet-up' 'Boot the 9 QEMU guests (qemu-tool)' \
+	    'make fleet-deploy' 'Serve AIC (emulated vLLM + LMCache) on every guest' \
+	    'make fleet-router' 'llm-d router + Envoy + Prometheus + Grafana on this host' \
+	    'make fleet-smoke' 'Functional check through the router' \
+	    'make fleet-ssh G=aic-3' 'Shell into a guest' \
+	    'make fleet-down' 'Stop the router and the guests (disks kept)' \
+	    'make multi-node-deploy MN_INVENTORY=f' 'The same playbooks against real hosts'
 	@printf '\n$(_AIC_B)$(_AIC_X)TEST (Slurm)$(_AIC_R)\n'
 	@printf '  $(_AIC_G)%-32s$(_AIC_R) %s\n' \
 	    'make smoke-test' 'Load + smoke-test image on a GPU+NVMe Slurm node' \

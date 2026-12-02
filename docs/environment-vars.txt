@@ -505,6 +505,17 @@ RJ_TEST_ANCHOR_REPS: `AIC_TEST_ANCHOR_REPS` of the cut-down reset test; at least
 RJ_TEST_MAX_TOKENS: `AIC_TEST_MAX_TOKENS` of the cut-down reset test
 RJ_TEST_TIMEOUT: `AIC_TEST_TIMEOUT` of the cut-down reset test
 
+[multi-node]
+FLEET_XML: qemu-tool fleet file of the serving-node guests
+FLEET_PROJECT: Compose project name of the fleet stack; also names its state directory
+FLEET_STATE: Directory holding qemu-tool stack directories
+FLEET_STACK: The fleet's qemu-tool stack directory (compose file, inventories)
+FLEET_IMAGES: Directory of the guests' disk images
+FLEET_KEY: SSH private key the guests accept
+AIC_ROUTER_DIR: Router node's rendered configuration (endpoints file, compose file)
+AIC_ROUTER_URL: OpenAI API base URL of the router, used by `fleet-smoke`
+MN_INVENTORY: Ansible inventory of real hosts for `multi-node-deploy`
+
 [reset-test]
 AIC_TEST_VLLM_URL: vLLM base URL, as seen from the `aic` bridge
 AIC_TEST_LMCACHE_URL: LMCache HTTP API base URL
