@@ -270,6 +270,7 @@ include mk/infra.mk
 include mk/local.mk
 include mk/bench.mk
 include mk/dist.mk
+include mk/fleet.mk
 
 .PHONY: help list-vars
 .DEFAULT_GOAL := help
