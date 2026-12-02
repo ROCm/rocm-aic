@@ -41,7 +41,8 @@ DOC = Path("docs/ENVIRONMENT.md")
 DESCRIPTIONS = Path("docs/environment-vars.txt")
 BAKE_FILE = Path("docker/docker-bake.hcl")
 COMPOSE_FILE = Path("docker/docker-compose.yml")
-MAKE_FILES = ("Makefile", "mk/local.mk", "mk/bench.mk", "mk/dist.mk", "mk/infra.mk")
+MAKE_FILES = ("Makefile", "mk/local.mk", "mk/bench.mk", "mk/dist.mk", "mk/infra.mk",
+              "mk/fleet.mk")
 # Order matters: the first file with a non-empty default owns the variable.  The
 # two sourced libraries come before the scripts that source them.
 SHELL_FILES = (
