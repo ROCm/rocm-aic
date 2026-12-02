@@ -1,0 +1,41 @@
+# {{ ansible_managed }}
+# The router node's Prometheus: every serving node, plus the router itself.
+#
+# Job names match monitoring/prometheus/prometheus.yml, so the single-node
+# AIC Overview dashboard reads this data unchanged (summed over nodes).  Each
+# node's series also carry node="<inventory name>" for the per-node views.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:{{ aic_prometheus_port }}"]
+
+{% for job, port, extra in [
+     ('vllm', aic_vllm_port, ''),
+     ('lmcache', 9091, 'scrape_timeout: 14s'),
+     ('nixl', 19090, ''),
+     ('node_exporter', 9100, '')] %}
+  - job_name: {{ job }}
+{% if extra %}
+    {{ extra }}
+{% endif %}
+    static_configs:
+{% for host in groups['aic_nodes'] %}
+      - targets: ["{{ hostvars[host].aic_node_address }}:{{ port }}"]
+        labels:
+          node: {{ host }}
+{% endfor %}
+{% endfor %}
+
+  # The llm-d router (EPP): scheduling decisions and its view of each node.
+  - job_name: llm_d_epp
+    static_configs:
+      - targets: ["127.0.0.1:{{ aic_epp_metrics_port }}"]
+
+  - job_name: envoy
+    metrics_path: /stats/prometheus
+    static_configs:
+      - targets: ["127.0.0.1:{{ aic_envoy_admin_port }}"]

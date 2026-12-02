@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+# The llm-d router's endpoints: one per host in inventory group aic_nodes.
+# The router reloads this file when it changes; router.yml replaces it whole.
+endpoints:
+{% for host in groups['aic_nodes'] %}
+  - name: {{ host }}
+    address: {{ hostvars[host].aic_node_address }}
+    port: "{{ hostvars[host].aic_vllm_port | default(aic_vllm_port) }}"
+    labels:
+      model: {{ hostvars[host].aic_model | default(aic_model) }}
+{% endfor %}

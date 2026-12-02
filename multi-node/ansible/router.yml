@@ -1,0 +1,88 @@
+# Bring up the router node (group aic_router): llm-d's router and Envoy in
+# front of every node in aic_nodes, and the Prometheus and Grafana that watch
+# them.  Re-run it after the node list changes; the router picks up the new
+# endpoints file without a restart.
+- name: Route and observe
+  hosts: aic_router
+  gather_facts: false
+
+  vars:
+    aic_router_src: "{{ playbook_dir }}/../router"
+    aic_repo_root: "{{ playbook_dir }}/../.."
+
+  tasks:
+    - name: Check there are nodes to route to
+      ansible.builtin.assert:
+        that: groups['aic_nodes'] | default([]) | length > 0
+        fail_msg: inventory group aic_nodes is empty
+        quiet: true
+
+    - name: Create the router's directories
+      ansible.builtin.file:
+        path: "{{ aic_router_dir }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [epp, grafana, grafana/dashboards]
+
+    - name: Render the router's configuration
+      ansible.builtin.template:
+        src: "{{ aic_router_src }}/{{ item.src }}"
+        dest: "{{ aic_router_dir }}/{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {src: compose.yml.j2, dest: compose.yml}
+        - {src: envoy.yaml.j2, dest: envoy.yaml}
+        - {src: prometheus.yml.j2, dest: prometheus.yml}
+        - {src: grafana-datasources.yml.j2, dest: grafana/datasources.yml}
+      register: aic_router_config
+
+    # The router watches this file and must never read a half-written one;
+    # the template module writes a temporary file and renames it into place.
+    - name: Render the endpoints file
+      ansible.builtin.template:
+        src: "{{ aic_router_src }}/endpoints.yaml.j2"
+        dest: "{{ aic_router_dir }}/epp/endpoints.yaml"
+        mode: "0644"
+
+    - name: Copy the static configuration
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ aic_router_dir }}/{{ item.dest }}"
+        mode: "0644"
+      loop:
+        - {src: "{{ aic_router_src }}/epp-config.yaml", dest: epp/config.yaml}
+        - {src: "{{ aic_router_src }}/grafana-dashboards.yml", dest: grafana/dashboards.yml}
+        - {src: "{{ aic_router_src }}/grafana/dashboards/aic-multi-node.json", dest: grafana/dashboards/aic-multi-node.json}
+        - {src: "{{ aic_repo_root }}/monitoring/grafana/dashboards/aic-overview.json", dest: grafana/dashboards/aic-overview.json}
+      register: aic_router_static
+
+    - name: Start the router node
+      ansible.builtin.command:
+        cmd: docker compose up -d --remove-orphans
+        chdir: "{{ aic_router_dir }}"
+      register: aic_router_up
+      changed_when: "'Started' in aic_router_up.stderr or 'Recreated' in aic_router_up.stderr"
+
+    # compose does not restart a service whose bind-mounted file changed.
+    - name: Restart the router node on a configuration change
+      ansible.builtin.command:
+        cmd: docker compose restart
+        chdir: "{{ aic_router_dir }}"
+      when: aic_router_config is changed or aic_router_static is changed
+
+    - name: Wait for Envoy to have a healthy router behind it
+      ansible.builtin.uri:
+        url: "http://{{ aic_router_bind }}:{{ aic_router_port }}/v1/models"
+        return_content: true
+      register: aic_router_models
+      until: aic_router_models.status == 200 and aic_model in aic_router_models.content
+      retries: 30
+      delay: 5
+
+    - name: Show where to look
+      ansible.builtin.debug:
+        msg:
+          - "OpenAI API (through llm-d): http://{{ aic_router_bind }}:{{ aic_router_port }}/v1"
+          - "Grafana:    http://{{ aic_grafana_bind }}:{{ aic_grafana_port }}"
+          - "Prometheus: http://127.0.0.1:{{ aic_prometheus_port }}"
+          - "Nodes:      {{ groups['aic_nodes'] | map('extract', hostvars, 'aic_node_address') | join(', ') }}"
