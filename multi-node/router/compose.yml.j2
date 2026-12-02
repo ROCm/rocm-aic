@@ -1,0 +1,78 @@
+# {{ ansible_managed }}
+#
+# The router node: the llm-d router (EPP) and the Envoy in front of it, which
+# spread requests over the serving nodes, and the Prometheus and Grafana that
+# watch all of them.  Host networking throughout, as in llm-d's no-Kubernetes
+# guide: the EPP has to reach every node's address directly, both to scrape
+# its metrics and to hand Envoy a destination.
+name: {{ aic_router_project }}
+
+services:
+  epp:
+    image: {{ aic_epp_image }}
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./epp:/etc/epp:ro
+    command:
+      - --config-file=/etc/epp/config.yaml
+      - --pool-name=aic
+      - --pool-namespace=default
+      - --grpc-port={{ aic_epp_grpc_port }}
+      - --grpc-health-port={{ aic_epp_health_port }}
+      - --metrics-port={{ aic_epp_metrics_port }}
+      - --secure-serving=false
+      - --health-checking=true
+      # On by default, exporting to an OTLP collector this node does not run.
+      - --tracing=false
+      - --v=2
+
+  envoy:
+    image: {{ aic_envoy_image }}
+    network_mode: host
+    restart: unless-stopped
+    depends_on: [epp]
+    volumes:
+      - ./envoy.yaml:/etc/envoy/envoy.yaml:ro
+    command:
+      - --service-node
+      - aic-router
+      - --log-level
+      - warn
+      - --concurrency
+      - "4"
+      - -c
+      - /etc/envoy/envoy.yaml
+
+  prometheus:
+    image: {{ aic_prometheus_image }}
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.listen-address=127.0.0.1:{{ aic_prometheus_port }}
+      - --web.enable-lifecycle
+
+  grafana:
+    image: {{ aic_grafana_image }}
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      GF_SERVER_HTTP_ADDR: {{ aic_grafana_bind }}
+      GF_SERVER_HTTP_PORT: "{{ aic_grafana_port }}"
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/aic-multi-node.json
+    volumes:
+      - ./grafana/datasources.yml:/etc/grafana/provisioning/datasources/aic.yml:ro
+      - ./grafana/dashboards.yml:/etc/grafana/provisioning/dashboards/aic.yml:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+
+volumes:
+  prometheus-data:
+  grafana-data:
