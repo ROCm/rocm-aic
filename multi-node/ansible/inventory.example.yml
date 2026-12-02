@@ -1,0 +1,26 @@
+# An inventory for real hosts: `make multi-node-deploy MN_INVENTORY=<this file>`.
+#
+# aic_nodes: the serving nodes.  ansible_host is how ansible reaches a node;
+# aic_node_address is how the router reaches its published ports (defaults to
+# ansible_host, so set it only when the router sees the node on another
+# network).
+#
+# aic_router: one host.  It needs Docker and must reach every
+# aic_node_address on ports 8000, 9091, 19090 and 9100.
+#
+# Anything in group_vars/all.yml can be overridden here.  The emulated stack
+# is the only serving mode today (aic_serving_mode).
+all:
+  children:
+    aic_nodes:
+      hosts:
+        node-01: {ansible_host: 10.0.0.11}
+        node-02: {ansible_host: 10.0.0.12}
+      vars:
+        ansible_user: ubuntu
+        aic_data_dir: /mnt/nvme/aic
+    aic_router:
+      hosts:
+        router-01: {ansible_host: 10.0.0.10}
+      vars:
+        aic_router_bind: 0.0.0.0

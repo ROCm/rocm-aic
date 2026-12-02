@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# {{ ansible_managed }}
+#
+# This node's AIC serving stack: aic-node up | down | ps | logs [compose args]
+#
+# Mode {{ aic_serving_mode }}: vLLM with the llm-emu forward pass and the full
+# LMCache MP recipe (the compose `emulate-mp` profile).  The settings are the
+# ones .slurm/run-build-distribute.sh's emulate-mp-test runs in CI.
+set -euo pipefail
+
+export AIC_STACK={{ aic_stack | quote }}
+export VLLM_IMAGE_REF={{ aic_vllm_image | quote }}
+export LMCACHE_IMAGE_REF={{ aic_lmcache_image | quote }}
+export VLLM_MODEL={{ aic_model | quote }}
+export VLLM_EMULATOR_PROFILE_PACK={{ aic_profile_pack | quote }}
+export VLLM_EMULATOR_MEMORY={{ aic_emulator_kv_bytes | quote }}
+export DEVICE_TYPE=cpu
+export HF_HOME={{ (aic_data_dir ~ '/hf') | quote }}
+export HF_TOKEN="${HF_TOKEN:-$(cat {{ (aic_root ~ '/hf-token') | quote }} 2>/dev/null || true)}"
+export LOG={{ (aic_data_dir ~ '/logs') | quote }}
+export NVME_DATA={{ (aic_data_dir ~ '/l2') | quote }}
+# Unused by nixl_posix, but the service mounts it.
+export NFS_DATA={{ (aic_data_dir ~ '/nfs-unused') | quote }}
+export VLM_MAX_MODEL_LEN={{ aic_max_model_len | quote }}
+export AIC_SHM_SIZE={{ aic_shm_size | quote }}
+export LMCACHE_PORT={{ aic_lmcache_port | quote }}
+export LMCACHE_L1_SIZE_GB={{ aic_lmcache_l1_gb | quote }}
+export AIC_L2_BACKEND=nixl_posix
+export LMCACHE_NIXL_POSIX_POOL={{ aic_nixl_pool | quote }}
+# Standalone: no coordinator, so nothing on this node talks to another node.
+export LMCACHE_COORDINATOR_URL=
+export EMU_IPC_MODE="container:${AIC_STACK}-lmcache-emulator"
+export EMU_KV_TRANSFER_ARG="--kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"tcp://aic-lmcache-emulator\",\"lmcache.mp.port\":${LMCACHE_PORT},\"lmcache.mp.use_vmm_api\":false,\"lmcache.mp.mp_transfer_mode\":\"lmcache_driven\"}}'"
+export VLLM_EXTRA_ARGS="--enable-prefix-caching"
+
+compose() {
+    docker compose \
+        -f {{ (aic_root ~ '/docker/docker-compose.yml') | quote }} \
+        -f {{ (aic_root ~ '/multi-node/node-compose.yml') | quote }} \
+        --profile emulate-mp "$@"
+}
+
+cmd="${1:-}"
+[ $# -gt 0 ] && shift
+case "$cmd" in
+    up)   mkdir -p "$HF_HOME" "$LOG" "$NVME_DATA" "$NFS_DATA"
+          compose up -d --force-recreate "$@" lmcache-emulator vllm-emulator ;;
+    down) compose down --remove-orphans "$@" ;;
+    ps)   compose ps "$@" ;;
+    logs) compose logs "$@" ;;
+    *)    echo "usage: $(basename "$0") up|down|ps|logs [compose args]" >&2; exit 2 ;;
+esac
