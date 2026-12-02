@@ -1,0 +1,15 @@
+# Layered over docker/docker-compose.yml on every serving node.
+#
+# The single-node stack keeps vLLM and LMCache on its own bridge and publishes
+# nothing (clients run on that bridge).  A serving node in a multi-node
+# deployment is reached by a router node, so it publishes the OpenAI API and the
+# metrics endpoints the router's Prometheus scrapes.
+services:
+  lmcache-emulator:
+    ports:
+      - "9091:9091"     # LMCache server metrics
+      - "19090:19090"   # NIXL telemetry
+  vllm-emulator:
+    ports:
+      # OpenAI API and vLLM /metrics; aic-node sets the host port.
+      - "${AIC_NODE_VLLM_PORT:-8000}:8000"

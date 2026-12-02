@@ -1,0 +1,75 @@
+# Defaults for every host.  An inventory overrides any of these per group or
+# per host; inventory.example.yml shows a bare-metal cluster, and the fleet
+# make targets layer fleet-inventory.yml on the one qemu-tool generates.
+
+# ---- Serving nodes (group aic_nodes) ---------------------------------------
+
+# Only `emulate` exists today: vLLM with the llm-emu forward pass and the full
+# LMCache MP recipe, on CPU.  `gpu` is the next stage (the real lmcache + vllm
+# services); the play stops with a clear error until it lands.
+aic_serving_mode: emulate
+
+# The nightly gfx1250 images.  In emulate mode the architecture never matters,
+# because nothing runs on a GPU.
+aic_vllm_image: ghcr.io/rocm/rocm-aic/aic-vllm:gfx1250
+aic_lmcache_image: ghcr.io/rocm/rocm-aic/aic-lmcache:gfx1250
+
+# Must match the emulator's profile pack, which is captured per model.
+aic_model: Qwen/Qwen3-8B
+aic_profile_pack: /opt/llm-emu/profiles/MI300X-Qwen3-8B.json
+aic_hf_token: "{{ lookup('env', 'HF_TOKEN') }}"
+
+# Where the compose files and the node's control script go.
+aic_root: /opt/aic
+# Everything the node writes but its images: HF cache, LMCache L2 files, logs.
+aic_data_dir: /mnt/aic
+
+# A blank disk to format (xfs) and mount at aic_data_dir.  Empty = use
+# aic_data_dir as it is.  A disk that already carries a filesystem is
+# mounted, never reformatted.
+aic_data_device: ""
+
+# Install Docker from the distribution's packages.  Off for a cluster, whose
+# nodes come with Docker already.
+aic_install_docker: false
+
+aic_stack: aic
+# The host port vLLM is published on.
+aic_vllm_port: 8000
+aic_lmcache_port: 6555
+# Sized for a 6 GiB node, where vLLM's two processes already take ~3 GiB: the
+# emulated KV pool is really allocated (in /dev/shm, so inside aic_shm_size),
+# and L1 is allocated up front.  A small L1 also makes LMCache spill to L2
+# early.  Raise all three on a real node.
+aic_emulator_kv_bytes: 536870912
+aic_lmcache_l1_gb: 0.5
+aic_shm_size: 1gb
+# 512 MiB of Qwen3-8B KV is ~3.6K tokens; vLLM refuses a context it cannot
+# hold.  Batched tokens stay at the 4096 the profile pack was captured with.
+aic_max_model_len: 2048
+aic_nixl_pool: 512
+aic_ready_timeout_s: 900
+
+# The address the router uses to reach a node's published ports.  An IPv4
+# address: llm-d's file discovery does not resolve host names.
+aic_node_address: "{{ ansible_host }}"
+
+# ---- Router node (group aic_router) ----------------------------------------
+
+# On the router host, as the user ansible connects as (who needs Docker).
+aic_router_dir: ~/aic-router
+aic_router_project: aic-router
+# Envoy's listener: the one URL clients send requests to.
+aic_router_bind: 127.0.0.1
+aic_router_port: 8081
+aic_epp_grpc_port: 9002
+aic_epp_health_port: 9003
+aic_epp_metrics_port: 9095
+aic_envoy_admin_port: 19000
+aic_prometheus_port: 9098
+aic_grafana_bind: 127.0.0.1
+aic_grafana_port: 3300
+aic_epp_image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.0.0
+aic_envoy_image: docker.io/envoyproxy/envoy:distroless-v1.33.2
+aic_prometheus_image: docker.io/prom/prometheus:v3.5.0
+aic_grafana_image: docker.io/grafana/grafana:12.1.1

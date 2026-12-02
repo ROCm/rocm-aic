@@ -1,0 +1,7 @@
+# What a qemu-tool guest needs that a cluster node already has.  Passed with
+# -e by the fleet make targets, so it wins over group_vars/all.yml.
+aic_install_docker: true
+# The guest's scratch NVMe holds the HF cache and the LMCache L2 files.  The
+# images stay on the 64 GiB root disk: Docker 29's containerd image store
+# ignores daemon.json's data-root.
+aic_data_device: /dev/nvme0n1

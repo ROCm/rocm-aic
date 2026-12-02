@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Nine AIC serving nodes as QEMU guests on one host, for qemu-tool
+  (github.com/sbates130272/qemu-minimal).  `make fleet-up` boots it; see
+  docs/MULTI_NODE.md.
+
+  Every guest is identical and stands alone: one emulated gfx1250 (rocjitsu),
+  one NVMe scratch drive for the LMCache L2 tier, and one ernic NIC on its own
+  loopback backend.  There is no RDMA mesh, no Ethernet between guests and no
+  shared storage.  The only traffic that reaches a guest is what a cluster's
+  router node would send it: inference requests and metric scrapes, from this
+  host.
+
+  Each guest forwards its serving ports from its own qemu container, which
+  sits on the stack's `fleet` bridge at <fleet-prefix>.3.N for guest N.  The
+  host reaches guest N's vLLM at 172.30.3.N:8000.  None of these ports are
+  published on the host's interfaces.
+-->
+<fleet xmlns="http://qemu-tool/fleet/1.0">
+
+  <vm-count>9</vm-count>
+  <vm-name-prefix>aic</vm-name-prefix>
+  <ssh-port-base>2622</ssh-port-base>
+  <publish-bind-addr>127.0.0.1</publish-bind-addr>
+  <!-- Not the default 172.31: another qemu-tool stack on the same host
+       would already hold it, and nothing checks for the overlap. -->
+  <fleet-prefix>172.30</fleet-prefix>
+
+  <qemu-ref>docker.io/sbates130272/batesste-ci-images-ubuntu-qemu-libvfio-user-sbates-fork:20261112.gdca6903-qemu.4cb9698-vfu.3719c3a</qemu-ref>
+  <ernic-ref>docker.io/sbates130272/batesste-ci-images-ubuntu-rocm-ernic-sbates-fork:20261112.gdca6903-ernic.90434a2-vfu.3719c3a</ernic-ref>
+  <rocjitsu-ref>docker.io/sbates130272/batesste-ci-images-ubuntu-rocm-rocjitsu:20261112.gdca6903-rocjitsu.50be05a</rocjitsu-ref>
+  <backing-ref>docker.io/sbates130272/qemu-tool-rocm-golden:20261202.g87502e6</backing-ref>
+
+  <devices>
+    <!-- qemu-tool requires a NIC per guest; loopback keeps it off any mesh. -->
+    <server type="ernic" id="nic0">
+      <backend type="loopback"/>
+    </server>
+    <server type="rocjitsu" id="gpu0"/>
+  </devices>
+  <ernic-tap>false</ernic-tap>
+
+  <!-- 9 x 4 vCPU / 6 GiB.  Guest RAM is a memfd in the host's /dev/shm,
+       which is half of host RAM by default: 9 x 6400m has to fit in it. -->
+  <vm-vcpus>4</vm-vcpus>
+  <vm-vmem>6144</vm-vmem>
+  <vm-shm-size>6400m</vm-shm-size>
+
+  <!-- One sparse scratch NVMe per guest, for the HF cache and the LMCache
+       L2 files.  The images go on the 64 GiB root disk. -->
+  <vm-nvme>1</vm-nvme>
+  <vm-nvme-size>512G</vm-nvme-size>
+  <vm-vfio-user-root-port>true</vm-vfio-user-root-port>
+
+  <vm-username>ubuntu</vm-username>
+  <vm-password>changeme</vm-password>
+
+  <!-- vLLM (8000), LMCache metrics (9091), NIXL telemetry (19090) and
+       node_exporter (9100), each forwarded from guest N to 172.30.3.N. -->
+  <vm-extra-hostfwd>tcp::8000-:8000,tcp::9091-:9091,tcp::19090-:19090,tcp::9100-:9100</vm-extra-hostfwd>
+
+</fleet>
