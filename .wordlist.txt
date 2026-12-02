@@ -398,3 +398,13 @@ dma
 unvalidated
 CSV
 YAML
+EPP
+Kubernetes
+MFLOP
+qemu
+queryable
+sharding
+subnet
+vCPU
+VMs
+xml
