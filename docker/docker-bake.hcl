@@ -327,9 +327,8 @@ group "emulate-wheels" {
 # The `default` stack with aic-vllm and aic-lmcache assembled from a published
 # wheel set (AIC_WHEELS_SRC) instead of compiled; see `make build-from-wheels`.
 # The images carry the tags `default` gives them, so `make up` runs either.
-# No wheel holds the sidecars.  The exporters build as in `default`.  hsa-snoop
-# is not here: it compiles on ROCM_BASE_IMAGE, which nothing else in this group
-# pulls, so `make build-from-wheels` pulls the published image instead.
+# hsa-snoop is not here: it compiles on ROCM_BASE_IMAGE, which nothing else in
+# this group pulls, so `make build-from-wheels` pulls the published image.
 group "from-wheels" {
   targets = ["vllm-from-wheels", "lmcache-from-wheels", "nvme-exporter", "rdma-exporter"]
 }
@@ -361,7 +360,6 @@ target "base" {
     TRITON_GIT_URL      = TRITON_GIT_URL
     TRITON_REF          = TRITON_REF
     BLAS_CACHE_BUST     = BLAS_CACHE_BUST
-    # The ROCm apt key comes out of ROCM_BASE_IMAGE; see the rocm-apt stage.
     ROCM_APT_FROM        = "base"
     ROCM_APT_KEYRING_URL = ROCM_APT_KEYRING_URL
     ROCM_APT_REPO_URL    = ROCM_APT_REPO_URL
@@ -441,10 +439,7 @@ target "base-wheels" {
 }
 
 # ---- Images from published wheels (the `from-wheels` group) ------------------
-# base-from-wheels is docker/base/Dockerfile's runtime-from-wheels stage.  Of
-# that file it builds only runtime-os and rocm-apt-fetch: no compile stage,
-# and ROCM_BASE_IMAGE is never pulled.  The other two are
-# docker/wheels-test/Dockerfile's stages with that image as their `base`.
+# base-from-wheels builds no compile stage, so ROCM_BASE_IMAGE is never pulled.
 target "base-from-wheels" {
   inherits   = ["base"]
   target     = "runtime-from-wheels"

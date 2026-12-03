@@ -71,10 +71,8 @@ FROM base AS vllm
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# Passed by the bake from-wheels targets only; with none set the image is the
-# one CI has always built.  ROCM_ARCH adds flash_attn when it names a gfx9
-# arch, CUPY_VERSION pins cupy-rocm-7-0 as docker/vllm/Dockerfile does, and
-# ROCM_VERSION adds what AITER's JIT needs.
+# Set only by the bake from-wheels targets; empty in CI, where the steps that
+# use them below do nothing.
 ARG ROCM_ARCH
 ARG CUPY_VERSION
 ARG ROCM_VERSION
@@ -127,10 +125,13 @@ RUN --mount=type=bind,from=wheels,target=/w \
 # wheels is impossible: vLLM v0.34.0 requires opentelemetry-api >= 1.45.1 and
 # LMCache v0.5.8 caps it at 1.40.0.  Installed second, lmcache takes
 # opentelemetry down to what it allows, which vLLM's tracing still imports.
+# Workaround: return to one install when LMCache's cap reaches vLLM's floor.
 #
 # The uninstalls drop distributions this stack never imports, and the
 # CUDA-flavoured ones the wheels' metadata drags in: aic-base supplies the ROCm
-# NIXL at /opt/nixl, and a pip `nixl` would shadow it.
+# NIXL at /opt/nixl, and a pip `nixl` would shadow it.  The two
+# opentelemetry-exporter dists in the second list are the ones lmcache's
+# downgrade orphans; they go with the two-step install.
 #
 # aic-base's packaging is Debian-owned (no RECORD), so pip cannot upgrade it in
 # place when a wheel needs a newer one; install a pip-owned copy first, as
@@ -139,6 +140,9 @@ RUN --mount=type=bind,from=wheels,target=/w \
 # flash_attn goes in when ROCM_ARCH names a gfx9 arch, llm_emu when the wheel
 # set has it.  vLLM's ROCm platform needs a GPU to import, so the import checks
 # at the end run on llm_emu's CPU platform, and are skipped without that wheel.
+#
+# SC3054 works around hadolint 2.15.1, which loses SHELL after an ARG and reads
+# this bash RUN as sh.  Drop it once CI's hadolint no longer does.
 # hadolint ignore=SC2015,SC3054
 RUN --mount=type=bind,from=wheels,target=/w \
     --mount=type=cache,target=/root/.cache/pip \
@@ -277,6 +281,7 @@ RUN command -v pip3 > /dev/null || { \
         rm -f /usr/lib/python3.*/EXTERNALLY-MANAGED && \
         rm -rf /var/lib/apt/lists/*; }
 
+# SC3054: the hadolint 2.15.1 workaround described in the `vllm` stage.
 # hadolint ignore=SC3054
 RUN --mount=type=bind,from=wheels,target=/w \
     --mount=type=cache,target=/root/.cache/pip \
