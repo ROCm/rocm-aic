@@ -36,11 +36,12 @@
           ansible.builtin.command: mkfs.xfs -q -K {{ aic_data_device | quote }}
           when: aic_blkid.rc == 2
 
+        # blkid printed nothing for a disk formatted just now.
         - name: Mount the data disk
           ansible.posix.mount:
             path: "{{ aic_data_dir }}"
             src: "{{ aic_data_device }}"
-            fstype: xfs
+            fstype: "{{ aic_blkid.stdout | trim | default('xfs', true) }}"
             opts: defaults,nofail
             state: mounted
 
