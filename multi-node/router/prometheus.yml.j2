@@ -14,7 +14,7 @@ scrape_configs:
       - targets: ["127.0.0.1:{{ aic_prometheus_port }}"]
 
 {% for job, port, extra in [
-     ('vllm', aic_vllm_port, ''),
+     ('vllm', None, ''),
      ('lmcache', 9091, 'scrape_timeout: 14s'),
      ('nixl', 19090, ''),
      ('node_exporter', 9100, '')] %}
@@ -24,7 +24,7 @@ scrape_configs:
 {% endif %}
     static_configs:
 {% for host in groups['aic_nodes'] %}
-      - targets: ["{{ hostvars[host].aic_node_address }}:{{ port }}"]
+      - targets: ["{{ hostvars[host].aic_node_address }}:{{ port or hostvars[host].aic_vllm_port | default(aic_vllm_port) }}"]
         labels:
           node: {{ host }}
 {% endfor %}
