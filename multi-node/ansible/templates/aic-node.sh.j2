@@ -9,6 +9,7 @@
 set -euo pipefail
 
 export AIC_STACK={{ aic_stack | quote }}
+export AIC_NODE_VLLM_PORT={{ aic_vllm_port | quote }}
 export VLLM_IMAGE_REF={{ aic_vllm_image | quote }}
 export LMCACHE_IMAGE_REF={{ aic_lmcache_image | quote }}
 export VLLM_MODEL={{ aic_model | quote }}

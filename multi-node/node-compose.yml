@@ -11,4 +11,5 @@ services:
       - "19090:19090"   # NIXL telemetry
   vllm-emulator:
     ports:
-      - "8000:8000"     # OpenAI API and vLLM /metrics
+      # OpenAI API and vLLM /metrics; aic-node sets the host port.
+      - "${AIC_NODE_VLLM_PORT:-8000}:8000"

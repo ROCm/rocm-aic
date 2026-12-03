@@ -34,7 +34,7 @@ aic_data_device: ""
 aic_install_docker: false
 
 aic_stack: aic
-# The port vLLM is published on; multi-node/node-compose.yml fixes it.
+# The host port vLLM is published on.
 aic_vllm_port: 8000
 aic_lmcache_port: 6555
 # Sized for a 6 GiB node, where vLLM's two processes already take ~3 GiB: the
