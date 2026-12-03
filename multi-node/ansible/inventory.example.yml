@@ -8,19 +8,18 @@
 # aic_router: one host.  It needs Docker and must reach every
 # aic_node_address on ports 8000, 9091, 19090 and 9100.
 #
-# Anything in group_vars/all.yml can be overridden here.  The emulated stack
-# is the only serving mode today (aic_serving_mode).
+# Anything in group_vars/all.yml can be overridden per host here, or for
+# every host with -e.  Not with a group's `vars:` in this file: the
+# playbooks' group_vars/all.yml outranks inventory group variables.  The
+# emulated stack is the only serving mode today (aic_serving_mode).
 all:
   children:
     aic_nodes:
       hosts:
-        node-01: {ansible_host: 10.0.0.11}
-        node-02: {ansible_host: 10.0.0.12}
+        node-01: {ansible_host: 10.0.0.11, aic_data_dir: /mnt/nvme/aic}
+        node-02: {ansible_host: 10.0.0.12, aic_data_dir: /mnt/nvme/aic}
       vars:
         ansible_user: ubuntu
-        aic_data_dir: /mnt/nvme/aic
     aic_router:
       hosts:
-        router-01: {ansible_host: 10.0.0.10}
-      vars:
-        aic_router_bind: 0.0.0.0
+        router-01: {ansible_host: 10.0.0.10, aic_router_bind: 0.0.0.0}
