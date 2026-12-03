@@ -20,9 +20,13 @@ FLEET_KEY      ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/qemu-tool/quicksta
 # Boot only: the guests' serving stack never touches the rocjitsu GPU, and
 # quick-start's own `test` verb moves RDMA traffic between guests.  The
 # guests are sized in the XML, so quick-start must not resize them, and the
-# router node runs the only Prometheus/Grafana.
+# router node runs the only Prometheus/Grafana.  --key-dir is explicit because
+# qemu-tool would otherwise pick /var/lib/qemu-tool/quickstart-key where that
+# is writable, and boot the guests with a key FLEET_KEY is not; it names the
+# key id_rsa, so FLEET_KEY must keep that file name.
 FLEET_QS        = qemu-tool quick-start --xml $(FLEET_XML) --stack-dir $(FLEET_STACK) \
-                  --images $(FLEET_IMAGES) --no-size-from-host --no-metrics
+                  --images $(FLEET_IMAGES) --key-dir $(dir $(FLEET_KEY)) \
+                  --no-size-from-host --no-metrics
 FLEET_INV       = -i $(FLEET_STACK)/fleet-inventory.yml -i $(FLEET_STACK)/aic-inventory.yml
 FLEET_ANSIBLE   = ansible-playbook -f 9 $(FLEET_INV) --private-key $(FLEET_KEY) \
                   -e @$(REPO_ROOT)/multi-node/fleet-vars.yml
