@@ -80,6 +80,9 @@ multi-node-router-down:
 	@if [ -f $(AIC_ROUTER_DIR)/compose.yml ]; then \
 	    docker compose -f $(AIC_ROUTER_DIR)/compose.yml down; fi
 
+# multi-node-smoke and multi-node-router-down read AIC_ROUTER_DIR on this
+# host, so the router renders there too; they need the router on this host.
 multi-node-deploy:
 	@test -n "$(MN_INVENTORY)" || { echo "set MN_INVENTORY=<your inventory>" >&2; exit 2; }
-	@ansible-playbook -i $(MN_INVENTORY) $(REPO_ROOT)/multi-node/ansible/site.yml
+	@ansible-playbook -i $(MN_INVENTORY) -e aic_router_dir=$(AIC_ROUTER_DIR) \
+	    $(REPO_ROOT)/multi-node/ansible/site.yml
