@@ -1,181 +1,232 @@
-# Multi-node AIC behind an llm-d router
+# Multi-Node Serving with llm-d
 
-Several AIC serving nodes, each with its own vLLM, its own LMCache server and
-its own L2 storage, with [llm-d](https://llm-d.ai)'s router spreading
-requests over them from a separate router node. That is the shape of a
-cluster deployment. On one workstation, the nodes are QEMU guests; the
-playbooks behind it take an inventory and do not care whether its hosts are
-VMs.
+Serve one model from several AIC nodes behind a single OpenAI endpoint. Each
+serving node runs the AIC stack from the [Quick Start](QUICK_START.md): vLLM,
+LMCache and its cache tiers. A router node runs the router from
+[llm-d](https://llm-d.ai), which picks a node for each request from the
+nodes' queue depth, KV-cache usage and prefix-cache hits, plus the Prometheus
+and Grafana that watch every node.
 
 ```text
                     clients
-                       |  OpenAI API, :8081
+                       |  OpenAI API
    router node   +-----v-------------------------------------+
-   (this host)   | Envoy --ext_proc--> llm-d router (EPP)    |
-                 | Prometheus :9098      Grafana :3300       |
+                 | Envoy --ext_proc--> llm-d router (EPP)    |
+                 | Prometheus                Grafana         |
                  +-----+------------+-----------------+------+
-                       |            |                 |   HTTP only: requests
-                 +-----v----+ +-----v----+      +-----v----+  and metric scrapes
-   serving       | aic-1    | | aic-2    |  ... | aic-9    |
+                       |            |                 |   requests and
+                 +-----v----+ +-----v----+      +-----v----+  metric scrapes
+   serving       | node-1   | | node-2   |  ... | node-N   |
    nodes         | vLLM     | | vLLM     |      | vLLM     |
-   (QEMU guests) | LMCache  | | LMCache  |      | LMCache  |
+                 | LMCache  | | LMCache  |      | LMCache  |
                  | L2: NVMe | | L2: NVMe |      | L2: NVMe |
                  +----------+ +----------+      +----------+
 ```
 
-Nodes never talk to each other: no model sharding, no shared storage, no
-LMCache coordinator, no RDMA mesh. The only traffic that reaches a node is
-what the router node sends it.
-
-## What is real and what is emulated
-
-| Piece | In the QEMU fleet |
-| --- | --- |
-| vLLM: OpenAI API, tokenizer, scheduler, KV-cache accounting, prefix cache, `/metrics` | Real, from the nightly `aic-vllm:gfx1250` image |
-| The forward pass | **Emulated** ([EMULATE.md](EMULATE.md)): a step takes the latency an MI300X took for Qwen3-8B, and emits a filler token |
-| LMCache server, MP connector, DRAM L1, NIXL POSIX L2 on the node's NVMe | Real, from `aic-lmcache:gfx1250`; the KV bytes it moves are the emulator's buffers |
-| llm-d router (EPP) and Envoy | Real, llm-d v1.0.0, in the no-Kubernetes configuration from the llm-d guides |
-| GPU | Each guest has an emulated gfx1250 (rocjitsu) attached, which the serving stack does not use |
-
-Completions are therefore meaningless text with realistic token counts and
-timing. The routing, the scheduling, the cache accounting and every metric
-are the real thing.
-
-The emulated GPU cannot carry vLLM: it has 1 GiB of VRAM, allows one process
-to use scratch memory per device lifetime, and runs a 128x128 GEMM at well
-under 1 MFLOP/s. It stays attached so a guest looks like a GPU node.
+Two ansible playbooks build this from an inventory: `nodes.yml` deploys the
+serving stack on every host in group `aic_nodes`, and `router.yml` deploys
+the router on the host in group `aic_router`. They do not care whether the
+hosts are cluster nodes or VMs. The router node can also be one of the
+serving nodes.
 
 ## Prerequisites
 
-- `/dev/kvm`, Docker with the compose plugin, `ansible-playbook` with the
-  `ansible.posix` collection, and `python3`.
-- qemu-tool, from [qemu-minimal](https://github.com/sbates130272/qemu-minimal):
-  `uv tool install -e <qemu-minimal checkout>/qemu`.
-- Memory: each guest is 4 vCPU / 6 GiB, and guest RAM lives in the host's
-  `/dev/shm`, so 9 guests need ~57 GiB of it free. Change `<vm-vmem>`,
-  `<vm-shm-size>` and `<vm-count>` in
-  [multi-node/qemu-fleet.xml](../multi-node/qemu-fleet.xml) on a smaller host.
-- Disk: ~9 GB per guest for its root-disk overlay (most of it the images),
-  plus what it writes to its 512 GiB NVMe, which is sparse.
-- Network: each guest pulls ~2.8 GB of images from `ghcr.io` and the model's
-  config and tokenizer from Hugging Face. Set `HF_TOKEN` for a gated model.
+- On the machine you run ansible from: `ansible-playbook` with the
+  `ansible.posix` collection, `python3`, and SSH access to every host.
+- On every host: Docker with the `docker compose` plugin. On the router host,
+  the SSH user must be able to run `docker` without `sudo`; on serving nodes
+  ansible uses `sudo`.
+- The router host must reach each serving node on its vLLM port (`8000`) and
+  its metrics ports (`9091` LMCache, `19090` NIXL, `9100` node_exporter).
+- A Hugging Face token (`HF_TOKEN`) for a gated model.
 
-## Run it
+## Set up
+
+### Real nodes
+
+> [!NOTE]
+> Work in progress: serving nodes deployed by `nodes.yml` run the
+> [emulated](EMULATE.md) vLLM forward pass on CPU, not the GPU stack. The
+> router side is complete. See [Work in progress](#work-in-progress).
+
+1. **Describe your nodes.** Copy
+   [multi-node/ansible/inventory.example.yml](../multi-node/ansible/inventory.example.yml)
+   and list your serving nodes under `aic_nodes` and the router under
+   `aic_router`.
+2. **Deploy the serving nodes and the router.**
+
+   ```bash
+   make multi-node-deploy MN_INVENTORY=my-inventory.yml
+   ```
+
+   This runs `nodes.yml`, which starts LMCache and vLLM on every node and
+   waits until each serves the model, then `router.yml`.
+3. **Check it.** `make multi-node-smoke` runs smoke tests. It needs the
+   router on this host (see [Work in progress](#work-in-progress));
+   otherwise, see [Use it](#use-it).
+
+#### Nodes you already run
+
+If your serving nodes already run AIC, deploy only the router. `router.yml`
+never connects to the serving nodes; it reads their addresses and ports from
+the inventory:
 
 ```bash
-make fleet-all          # all four steps below, in order: ~9 min from blank disks
+ansible-playbook -i my-inventory.yml multi-node/ansible/router.yml
 ```
 
-| Step | What it does | Time |
+Such a node must publish its vLLM port and its metrics ports on the host. A
+stack started with `make up` publishes none of them as its clients run on its
+private Docker bridge. `nodes.yml` adds
+[multi-node/node-compose.yml](../multi-node/node-compose.yml) publishes
+these ports for you.
+
+| Variable | Default | What |
 | --- | --- | --- |
-| `make fleet-up` | Boots `aic-1`..`aic-9` with qemu-tool | ~1 min |
-| `make fleet-deploy` | On every guest: Docker, the NVMe as `/mnt/aic`, the images, then LMCache + vLLM; waits until each serves the model | ~7 min the first time |
-| `make fleet-router` | On this host: the llm-d router, Envoy, Prometheus and Grafana, pointed at the 9 nodes | ~1 min |
-| `make fleet-smoke` | The functional check below | ~10 s |
+| `aic_node_address` | `ansible_host` | The address the router reaches the node at. Must be a numeric IP address: the router's file discovery does not resolve host names. |
+| `aic_vllm_port` | `8000` | The node's vLLM port (OpenAI API and `/metrics`) |
+| `aic_model` | `Qwen/Qwen3-8B` | The model the nodes serve. The router checks for it too, so set it once for every host: `-e aic_model=...` |
 
-`make fleet-down` stops the router and the guests. Their disks are kept, so
-the next `fleet-up` + `fleet-deploy` skips the installs and pulls.
+The metrics ports (`9091`, `19090`, `9100`) can edited in
+[multi-node/router/prometheus.yml.j2](../multi-node/router/prometheus.yml.j2).
+Only required for Prometheus and Grafana observability.
 
-The fleet runs beside other qemu-tool stacks: it has its own compose project
-(`aic-multinode`), subnet (172.30.0.0/16) and SSH ports (from 2622).
+### Emulated fleet on one workstation
 
-## Check it yourself
+We provide scripts that launch guest VMs which run AIC to demonstrate
+what multi-node serving with AIC looks like.
 
-**The functional check**, `make fleet-smoke`, reads every node's own
-`/metrics` before and after each phase:
+Nine QEMU guests on this host serve as the nodes, and this host is the router.
+Each guest runs the real vLLM server, LMCache and NIXL L2 on its own emulated
+NVMe, with an [emulated](EMULATE.md) forward pass in vLLM.
 
-1. every node serves the model directly, and the router answers;
-2. varied prompts sent concurrently through the router land on every node;
-3. prompts sharing a ~1.2K-token prefix, sent one at a time, stay on one
-   node (the router's prefix-cache scorer), whose vLLM prefix cache hits;
-4. each node that served stored KV in its own LMCache.
+Additional prerequisites:
 
-**Send your own requests** to the router, the one URL a client needs:
+- `/dev/kvm`, and qemu-tool from
+  [qemu-minimal](https://github.com/sbates130272/qemu-minimal):
+  `uv tool install -e <qemu-minimal checkout>/qemu`.
+- ~57 GiB free in `/dev/shm`: each guest is 4 vCPU / 6 GiB, and guest RAM
+  lives there. Change `<vm-vmem>`, `<vm-shm-size>` and `<vm-count>` in
+  [multi-node/qemu-fleet.xml](../multi-node/qemu-fleet.xml) on a smaller host.
+- ~9 GB of disk per guest, plus what it writes to its sparse NVMe. Each guest
+  pulls ~2.8 GB of images.
+
+The steps match the ones for real nodes:
+
+```bash
+make fleet-up        # boot aic-1..aic-9 (~1 min)
+make fleet-deploy    # write their inventory, nodes.yml on every guest (~7 min the first time)
+make fleet-router    # router.yml on this host (~1 min)
+make fleet-smoke     # check routing and caching through the router (~10 s)
+```
+
+`make fleet-all` runs all four. The nodes do not talk to each other: they
+share no storage and have no LMCache coordinator. Each carries an emulated
+gfx1250 GPU (rocjitsu), but is not used.
+
+Fleet-specific addresses:
+
+| Address (this host) | What |
+| --- | --- |
+| `172.30.3.N:8000` | Node `aic-N`'s vLLM |
+| `172.30.3.N:9091`, `:19090`, `:9100` | Node `aic-N`'s LMCache, NIXL and node_exporter metrics |
+| `make fleet-ssh G=aic-N` | A shell on node `aic-N` |
+
+The fleet has its own compose project (`aic-multinode`), subnet
+(172.30.0.0/16) and SSH ports (from 2622), so it runs beside other qemu-tool
+stacks.
+
+## Use it
+
+The router listens on `127.0.0.1:8081` of the router host by default. Set
+`aic_router_bind: 0.0.0.0` on the router host for clients elsewhere. Run these
+on the router host, or forward its ports with
+`ssh -L 8081:127.0.0.1:8081 -L 3300:127.0.0.1:3300 -L 9098:127.0.0.1:9098 <router host>`.
+
+**Send requests** to the router, the one URL a client needs:
 
 ```bash
 curl -s http://127.0.0.1:8081/v1/completions -H 'content-type: application/json' \
   -d '{"model":"Qwen/Qwen3-8B","prompt":"hello","max_tokens":16}'
 ```
 
-**See where each request went.** Envoy logs every request with the node
-the router picked for it (a few seconds after the request):
+**See where each request went.** Envoy logs every request with the node the
+router picked, a few seconds after it completes:
 
 ```bash
 docker logs -f aic-router-envoy-1 2>&1 | grep ' -> '
 # 2026-12-02T22:08:21.881Z POST /v1/completions 200 -> 172.30.3.9:8000 69ms
 ```
 
-or count requests per node straight from each node's vLLM:
+The router's own decisions are in `docker logs aic-router-epp-1`. To count
+requests per node, read each node's vLLM directly:
 
 ```bash
-for i in $(seq 1 9); do
-  printf 'aic-%s ' "$i"
-  curl -s "http://172.30.3.$i:8000/metrics" | awk '/^vllm:request_success_total/ {s += $2} END {print s}'
+for addr in <node addresses>; do
+  printf '%s ' "$addr"
+  curl -s "http://$addr:8000/metrics" | awk '/^vllm:request_success_total/ {s += $2} END {print s}'
 done
 ```
 
 **Grafana**: <http://127.0.0.1:3300> (anonymous viewer). The home dashboard,
-*AIC Multi-Node*, has the router's view (ready endpoints, scheduling rate,
+*AIC Multi-Node*, shows the router's view (ready endpoints, scheduling rate,
 per-node queue) and per-node vLLM, LMCache and host panels. *AIC Overview*,
-the single-node dashboard, reads the same data summed over the nodes.
+the single-node dashboard, shows the same data summed over the nodes.
 
-**Prometheus**: <http://127.0.0.1:9098/targets> lists every scrape target,
-which should all be `UP`. Every node's series carry `node="aic-N"`.
+**Prometheus**: <http://127.0.0.1:9098/targets> lists every scrape target;
+all should be `UP`. Each node's series carry `node="<inventory name>"`.
 
-**Inside a node**:
+**On a serving node** deployed by `nodes.yml`, `aic-node` controls the stack.
+It holds the node's whole configuration and runs without ansible:
 
 ```bash
-make fleet-ssh G=aic-3
-sudo aic-node ps                 # LMCache and vLLM containers
+sudo aic-node ps                         # LMCache and vLLM containers
 sudo aic-node logs --tail 50 vllm-emulator
-ls /mnt/aic/l2                   # this node's L2 files
+sudo aic-node down                       # and `up` to start it again
+ls /mnt/aic/l2                           # this node's L2 files (aic_data_dir)
 ```
 
-`aic-node up|down|ps|logs` holds the node's whole configuration; ansible
-renders it, and it runs the same without ansible.
+Router host endpoints, with the variable that sets each port:
 
-| Endpoint (this host) | What |
-| --- | --- |
-| `127.0.0.1:8081` | Envoy: the OpenAI API, routed by llm-d |
-| `127.0.0.1:3300` | Grafana |
-| `127.0.0.1:9098` | Prometheus |
-| `127.0.0.1:9095/metrics` | llm-d router metrics |
-| `127.0.0.1:19000` | Envoy admin |
-| `172.30.3.N:8000` | node N's vLLM (OpenAI API and `/metrics`) |
-| `172.30.3.N:9091`, `:19090`, `:9100` | node N's LMCache, NIXL and node_exporter metrics |
-| `127.0.0.1:2621+N` | node N's SSH |
+| Endpoint | Variable | What |
+| --- | --- | --- |
+| `:8081` | `aic_router_port` | Envoy: the OpenAI API, routed by llm-d |
+| `:3300` | `aic_grafana_port` | Grafana |
+| `:9098` | `aic_prometheus_port` | Prometheus |
+| `:9095/metrics` | `aic_epp_metrics_port` | llm-d router metrics |
+| `:19000` | `aic_envoy_admin_port` | Envoy admin |
 
-Nothing else is published beyond loopback and the fleet's own bridge. The
-exception is the llm-d router (EPP): it has no bind-address option, so its
-`:9002`, `:9003` and `:9095` listen on every interface of this host.
+## Tear down
 
-## On real hosts
+```bash
+make multi-node-router-down      # the router, when it runs on this host
+sudo aic-node down               # on each serving node
+make fleet-down                  # the emulated fleet: router and guests; disks are kept
+```
 
-[multi-node/ansible/inventory.example.yml](../multi-node/ansible/inventory.example.yml)
-is the shape: hosts in `aic_nodes` and one in `aic_router`. Then
-`make multi-node-deploy MN_INVENTORY=<file>` runs the same two playbooks.
-Every default is in
-[multi-node/ansible/group_vars/all.yml](../multi-node/ansible/group_vars/all.yml).
-Override them as host variables in the inventory, or with `-e`: that file
-outranks a group's `vars:` in the inventory, which ansible silently ignores.
+On a router elsewhere, run `docker compose down` in its `aic_router_dir`
+(default `~/aic-router`).
 
-Nothing in the deployment authenticates. A serving node publishes vLLM
-(`:8000`), LMCache (`:9091`) and NIXL (`:19090`) metrics on every interface,
-and the router's EPP listens on `:9002`, `:9003` and `:9095` on every
-interface of the router host. Firewall them: open a node's ports to the
-router host only, and the EPP ports to nothing outside the router host.
+## Security
 
-Each node also needs a node_exporter on `:9100`, which the playbooks do not
-start (the QEMU guests' image runs `prometheus-node-exporter`). Without one,
-the `node_exporter` targets stay down and the per-node host panels are empty.
+Nothing in the deployment authenticates. A serving node publishes vLLM and
+its metrics on every interface, and the router's EPP listens on `:9002`,
+`:9003` and `:9095` on every interface of the router host (it has no
+bind-address option). Firewall them: open a node's ports to the router host
+only, and the EPP ports to nothing outside the router host.
 
-Not there yet:
+## Work in progress
 
-- **The GPU serving mode.** `aic_serving_mode` only accepts `emulate`; the
-  next stage runs the real `lmcache` + `vllm` services on a GPU node.
-- **The router endpoint list is static.** A node that goes away stays in it
+- **GPU serving nodes.** `nodes.yml` deploys only the emulated stack
+  (`aic_serving_mode: emulate`). Deploying the GPU `lmcache` + `vllm`
+  services is the next stage.
+- **No node_exporter on serving nodes.** The playbooks do not start one, so
+  the per-node host panels stay empty unless the node runs its own on
+  `:9100`.
+- **The router's endpoint list is static.** A node that goes away stays in it
   until `router.yml` runs again.
-- **The router-node playbook has only run with the router on the ansible
-  controller** (the fleet's case). `make multi-node-smoke` and
-  `make multi-node-router-down` work only there: they read the router's
-  files from `AIC_ROUTER_DIR` on this host.
+- **`make multi-node-smoke` and `make multi-node-router-down` need the router
+  on this host**: they read its files from `AIC_ROUTER_DIR` here. `router.yml`
+  itself deploys to any host, including a serving node.
+- **Nodes share no KV cache.** Each node's LMCache keeps to its own tiers; a
+  shared L2 or an LMCache coordinator across nodes is not set up.
