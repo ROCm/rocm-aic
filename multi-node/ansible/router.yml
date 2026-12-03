@@ -17,6 +17,16 @@
         fail_msg: inventory group aic_nodes is empty
         quiet: true
 
+    # llm-d's file discovery takes a literal IPv4 address, not a host name.
+    - name: Check every node's address is an IPv4 address
+      ansible.builtin.assert:
+        that: hostvars[item].aic_node_address is match('^([0-9]{1,3}[.]){3}[0-9]{1,3}$')
+        fail_msg: >-
+          {{ item }}: aic_node_address={{ hostvars[item].aic_node_address }}
+          is not an IPv4 address; set it to one in the inventory.
+        quiet: true
+      loop: "{{ groups['aic_nodes'] }}"
+
     - name: Create the router's directories
       ansible.builtin.file:
         path: "{{ aic_router_dir }}/{{ item }}"
