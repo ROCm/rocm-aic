@@ -162,4 +162,6 @@ Not there yet:
 - **The router endpoint list is static.** A node that goes away stays in it
   until `router.yml` runs again.
 - **The router-node playbook has only run with the router on the ansible
-  controller** (the fleet's case).
+  controller** (the fleet's case). `make multi-node-smoke` and
+  `make multi-node-router-down` work only there: they read the router's
+  files from `AIC_ROUTER_DIR` on this host.
