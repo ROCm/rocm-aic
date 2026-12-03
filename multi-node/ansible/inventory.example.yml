@@ -6,7 +6,8 @@
 # ansible_host is a host name or the router sees the node on another network.
 #
 # aic_router: one host.  It needs Docker and must reach every
-# aic_node_address on ports 8000, 9091, 19090 and 9100.
+# aic_node_address on ports 8000, 9091, 19090 and 9100.  9100 is a
+# node_exporter the node runs itself; the playbooks do not start one.
 #
 # Anything in group_vars/all.yml can be overridden per host here, or for
 # every host with -e.  Not with a group's `vars:` in this file: the
