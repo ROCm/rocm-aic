@@ -34,16 +34,18 @@
         mode: "0755"
       loop: [epp, grafana, grafana/dashboards]
 
+    # svc: the service that reads the file.  compose.yml has none: `up -d`
+    # recreates whatever service it changes.
     - name: Render the router's configuration
       ansible.builtin.template:
         src: "{{ aic_router_src }}/{{ item.src }}"
         dest: "{{ aic_router_dir }}/{{ item.dest }}"
         mode: "0644"
       loop:
-        - {src: compose.yml.j2, dest: compose.yml}
-        - {src: envoy.yaml.j2, dest: envoy.yaml}
-        - {src: prometheus.yml.j2, dest: prometheus.yml}
-        - {src: grafana-datasources.yml.j2, dest: grafana/datasources.yml}
+        - {src: compose.yml.j2, dest: compose.yml, svc: ""}
+        - {src: envoy.yaml.j2, dest: envoy.yaml, svc: envoy}
+        - {src: prometheus.yml.j2, dest: prometheus.yml, svc: prometheus}
+        - {src: grafana-datasources.yml.j2, dest: grafana/datasources.yml, svc: grafana}
       register: aic_router_config
 
     # The router watches this file and must never read a half-written one;
@@ -60,10 +62,10 @@
         dest: "{{ aic_router_dir }}/{{ item.dest }}"
         mode: "0644"
       loop:
-        - {src: "{{ aic_router_src }}/epp-config.yaml", dest: epp/config.yaml}
-        - {src: "{{ aic_router_src }}/grafana-dashboards.yml", dest: grafana/dashboards.yml}
-        - {src: "{{ aic_router_src }}/grafana/dashboards/aic-multi-node.json", dest: grafana/dashboards/aic-multi-node.json}
-        - {src: "{{ aic_repo_root }}/monitoring/grafana/dashboards/aic-overview.json", dest: grafana/dashboards/aic-overview.json}
+        - {src: "{{ aic_router_src }}/epp-config.yaml", dest: epp/config.yaml, svc: epp}
+        - {src: "{{ aic_router_src }}/grafana-dashboards.yml", dest: grafana/dashboards.yml, svc: grafana}
+        - {src: "{{ aic_router_src }}/grafana/dashboards/aic-multi-node.json", dest: grafana/dashboards/aic-multi-node.json, svc: grafana}
+        - {src: "{{ aic_repo_root }}/monitoring/grafana/dashboards/aic-overview.json", dest: grafana/dashboards/aic-overview.json, svc: grafana}
       register: aic_router_static
 
     - name: Start the router node
@@ -74,11 +76,18 @@
       changed_when: "'Started' in aic_router_up.stderr or 'Recreated' in aic_router_up.stderr"
 
     # compose does not restart a service whose bind-mounted file changed.
-    - name: Restart the router node on a configuration change
+    # Only those services: a new node list changes prometheus.yml, and must
+    # not take Envoy and the EPP down with it.
+    - name: Restart the services whose configuration changed
       ansible.builtin.command:
-        cmd: docker compose restart
+        cmd: docker compose restart {{ aic_restart | join(' ') }}
         chdir: "{{ aic_router_dir }}"
-      when: aic_router_config is changed or aic_router_static is changed
+      vars:
+        aic_restart: >-
+          {{ (aic_router_config.results + aic_router_static.results)
+             | selectattr('changed') | map(attribute='item.svc')
+             | select | unique | list }}
+      when: aic_restart | length > 0
 
     - name: Wait for Envoy to have a healthy router behind it
       ansible.builtin.uri:
