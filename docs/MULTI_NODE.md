@@ -165,6 +165,10 @@ and the router's EPP listens on `:9002`, `:9003` and `:9095` on every
 interface of the router host. Firewall them: a node's ports open to the
 router host only, the EPP's to nobody else.
 
+Each node also needs a node_exporter on `:9100`, which the playbooks do not
+start (the QEMU guests' image runs `prometheus-node-exporter`). Without one,
+the `node_exporter` targets stay down and the per-node host panels are empty.
+
 Not there yet:
 
 - **The GPU serving mode.** `aic_serving_mode` only accepts `emulate`; the
