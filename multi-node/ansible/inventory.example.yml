@@ -1,9 +1,9 @@
 # An inventory for real hosts: `make multi-node-deploy MN_INVENTORY=<this file>`.
 #
 # aic_nodes: the serving nodes.  ansible_host is how ansible reaches a node;
-# aic_node_address is how the router reaches its published ports (defaults to
-# ansible_host, so set it only when the router sees the node on another
-# network).
+# aic_node_address is how the router reaches its published ports.  It
+# defaults to ansible_host and must be an IPv4 address, so set it when
+# ansible_host is a host name or the router sees the node on another network.
 #
 # aic_router: one host.  It needs Docker and must reach every
 # aic_node_address on ports 8000, 9091, 19090 and 9100.

@@ -50,7 +50,8 @@ aic_max_model_len: 2048
 aic_nixl_pool: 512
 aic_ready_timeout_s: 900
 
-# The address the router uses to reach a node's published ports.
+# The address the router uses to reach a node's published ports.  An IPv4
+# address: llm-d's file discovery does not resolve host names.
 aic_node_address: "{{ ansible_host }}"
 
 # ---- Router node (group aic_router) ----------------------------------------
