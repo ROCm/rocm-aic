@@ -59,7 +59,9 @@ fleet-smoke multi-node-smoke:
 	@python3 $(REPO_ROOT)/multi-node/smoke.py --router $(AIC_ROUTER_URL) \
 	    --endpoints $(AIC_ROUTER_DIR)/epp/endpoints.yaml
 
-fleet-all: fleet-up fleet-deploy fleet-router fleet-smoke
+# Each step needs the one before it, so they must not run in parallel under -j.
+fleet-all:
+	@$(MAKE) --no-print-directory -j1 fleet-up fleet-deploy fleet-router fleet-smoke
 
 fleet-ssh:
 	@test -n "$(G)" || { echo "usage: make fleet-ssh G=aic-3" >&2; exit 2; }
