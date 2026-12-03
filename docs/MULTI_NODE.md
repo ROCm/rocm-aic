@@ -162,8 +162,8 @@ outranks a group's `vars:` in the inventory, which ansible silently ignores.
 Nothing in the deployment authenticates. A serving node publishes vLLM
 (`:8000`), LMCache (`:9091`) and NIXL (`:19090`) metrics on every interface,
 and the router's EPP listens on `:9002`, `:9003` and `:9095` on every
-interface of the router host. Firewall them: a node's ports open to the
-router host only, the EPP's to nobody else.
+interface of the router host. Firewall them: open a node's ports to the
+router host only, and the EPP ports to nothing outside the router host.
 
 Each node also needs a node_exporter on `:9100`, which the playbooks do not
 start (the QEMU guests' image runs `prometheus-node-exporter`). Without one,
