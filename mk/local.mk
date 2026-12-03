@@ -108,22 +108,16 @@ wheels:
 	bash "$(REPO_ROOT)/.github/scripts/workflows/check-wheels.sh" "$(WHEELS_DIR)" "$(ROCM_ARCH)"
 
 # ---- Images from published wheels --------------------------------------------
-# `make build` without the compiling: aic-base, aic-vllm and aic-lmcache are
-# assembled from one release's wheels (the bake `from-wheels` group) and tagged
-# as `make build` tags them, so `make up` runs either.  Minutes, not hours.
-# docs/PIP_WHEELS.md says what such an image lacks.
-#
-# The wheels are downloaded to AIC_WHEELS_SRC first.  An empty WHEELS_RELEASE
-# skips the download and builds from what AIC_WHEELS_SRC already holds:
-#   make build-from-wheels WHEELS_RELEASE= AIC_WHEELS_SRC=$PWD/wheels-out
-# The release must cover ROCM_ARCH (the table in docs/PIP_WHEELS.md); the arch
-# check stops a set that does not, before anything is built.
+# `make build` without the compiling: the bake `from-wheels` group, from one
+# release's wheels (docs/PIP_WHEELS.md: usage, and what such an image lacks).
+# An empty WHEELS_RELEASE skips the download and uses AIC_WHEELS_SRC as is.
+# The release must cover ROCM_ARCH.
 WHEELS_REPO    ?= ROCm/rocm-aic
 WHEELS_RELEASE ?= nightly
 AIC_WHEELS_SRC ?= $(REPO_ROOT)/wheels-release/$(or $(strip $(WHEELS_RELEASE)),local)
 
-# Registry the sidecar no wheel holds (aic-hsa-snoop) is pulled from, under the
-# tag bake gives it.  With the trailing '/'.
+# Registry aic-hsa-snoop is pulled from, under the tag bake gives it, with the
+# trailing '/'.  When that tag is not published, the image is built instead.
 AIC_PUBLISHED_PREFIX ?= ghcr.io/rocm/rocm-aic/
 
 # buildx is a CLI plugin that a distribution's docker package can leave out.
@@ -148,6 +142,9 @@ ensure-buildx:
 # The first check is on what make resolved when it started, not on buildx now:
 # make asks bake for the image tag while it parses, and without buildx it falls
 # back to `latest`, which `make up` would then not find.
+#
+# The arch check skips flash_attn for a non-gfx9 arch: that wheel carries gfx9
+# code only and is installed only on gfx9.
 build-from-wheels:
 	@test -n "$(strip $(VLLM_IMAGE_REF))" || { \
 		echo "ERROR: docker buildx bake was not available when make started." >&2; \

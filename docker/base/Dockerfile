@@ -51,13 +51,11 @@ ARG ROCM_BASE_IMAGE
 # stage starts from Ubuntu instead; the AMD apt signing key is COPYed from the
 # base stage.
 ARG ROCM_RUNTIME_IMAGE
-# The stage runtime-os copies that key from: `base`, or `rocm-apt-fetch` for a
-# build that compiles nothing and so has no other use for the full image.
+# The stage rocm-apt starts from; see there.
 ARG ROCM_APT_FROM
 
-# Empty default for the `pip-wheels` build context, which only the
-# runtime-from-wheels stage reads.  A caller that passes
-# --build-context pip-wheels=<dir> overrides this stage.
+# Empty default for the `pip-wheels` build context (read only by
+# runtime-from-wheels).
 FROM scratch AS pip-wheels
 
 # hadolint ignore=DL3006
@@ -596,21 +594,16 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     echo "PASS: NIXL wheel built -> ${nixl_whl}"; \
     rm -rf /tmp/nixl
 
-# meson-python installs a versioned library without the soname link the loader
-# asks for (a wheel cannot hold a symlink).  The wheel then carries
-# prometheus-cpp as libcore.so.1.3.0 and libpull.so.1.3.0 while the Prometheus
-# telemetry exporters need libcore.so.1.3 and libpull.so.1.3: from a pip install
-# they do not load, and creating an agent fails once
-# NIXL_TELEMETRY_EXPORTER=prometheus selects one.  Store each such library
-# under its soname; nothing refers to the full name.  /opt/nixl is unaffected:
-# `ninja install` made the links there.
+# Workaround for meson-python, which packs a versioned library without its
+# soname link (a wheel cannot hold a symlink).  The wheel's prometheus-cpp is
+# libcore.so.1.3.0 and libpull.so.1.3.0, but the Prometheus telemetry
+# exporters load libcore.so.1.3 and libpull.so.1.3, so from a pip install an
+# agent with NIXL_TELEMETRY_EXPORTER=prometheus fails.  Store each such
+# library under its soname; nothing refers to the full name.
 #
-# The check installs the result on its own and creates an agent the way the
-# lmcache server does.  LD_LIBRARY_PATH is emptied and NIXL_PLUGIN_DIR points
-# into the wheel, so its libraries are the only ones on offer; the assert on
-# /proc/self/maps fails the build should one come from /opt/nixl all the same.
-#
-# In its own layer so that a change here does not rebuild NIXL.
+# Then install the wheel alone, create an agent as the lmcache server does,
+# and fail if anything is loaded from /opt/nixl.  In its own layer so that a
+# change here does not rebuild NIXL.
 RUN --mount=type=cache,target=/root/.cache/pip \
     set -eu; \
     nixl_whl="$(find /app/nixl/dist -maxdepth 1 -name 'nixl*rocm*.whl' -print -quit)"; \
@@ -773,7 +766,8 @@ RUN --mount=type=secret,id=tls_cert,required=false \
 FROM ${ROCM_APT_FROM} AS rocm-apt
 
 # =============================================================================
-# runtime — plain ROCm image + 13 ROCm runtime packages + torch + NIXL.
+# runtime-os — plain ROCm image + 13 ROCm runtime packages.  `runtime` and
+# runtime-from-wheels add torch and NIXL on top.
 #
 # Starts FROM ubuntu:26.04 instead of the -full ROCm image (~18 GB).  AMD
 # stopped publishing a lightweight runtime image (no -full suffix) for Ubuntu
@@ -802,10 +796,6 @@ FROM ${ROCM_APT_FROM} AS rocm-apt
 #
 # Downstream Dockerfiles (docker/vllm, docker/lmcache) use this stage via
 # --build-context base=oci-layout://... so they get a fully working torch env.
-#
-# Two stages: runtime-os is everything below the Python stack, and `runtime`
-# (the last stage, so the default target) adds the Python stack from the build
-# stages.  runtime-from-wheels sits on the same runtime-os.
 # =============================================================================
 # hadolint ignore=DL3006
 FROM ${ROCM_RUNTIME_IMAGE} AS runtime-os
@@ -858,9 +848,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 #   python3-pip   the one pip for the stack: aic-vllm and aic-lmcache inherit it
 #                 for their own installs, and it stays in the images (the
 #                 rocjitsu VM test and the accuracy job pip-install in them)
-# Key and sources list copied from the rocm-apt stage, which a source build
-# points at the build-time base stage so that the repo URL tracks the base
-# image automatically (ROCm 10.0 changed the URL).
+# Key and sources list from the rocm-apt stage.
 #
 # amdrocm-runtime-dev carries the HIP development headers AITER's JIT needs
 # (hip/hip_runtime.h and friends), but Depends on amdrocm-llvm-dev: 2 GB of
@@ -1022,9 +1010,10 @@ ARG ROCM_ARCH
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# The released torch, torchvision, triton and nixl_rocm, with the pins and the
-# cleanup of `runtime`.  Exactly one of each: with one missing, pip would
-# resolve the requirement from PyPI, where torch is a CUDA build.
+# The released torch, torchvision, triton and nixl_rocm, with the pins,
+# uninstalls and libaotriton relink of `runtime` (its pip RUN says why).
+# Exactly one of each: with one missing, pip would resolve the requirement
+# from PyPI, where torch is a CUDA build.
 # hadolint ignore=SC2015,SC2206
 RUN --mount=type=cache,target=/root/.cache/pip \
     --mount=type=bind,from=pip-wheels,target=/w \
@@ -1053,7 +1042,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
       echo "WARNING: __pycache__ cleanup failed; see find's error above" >&2; }
 
 # runtime-os emptied the packaged libamdhip64 for `runtime` to fill with the
-# patched build.  Put the packaged file back.
+# patched build.  Put the packaged file back.  Remove along with
+# build_clr_patch, when runtime-os stops emptying it.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     _mm=$(echo "${ROCM_VERSION}" | cut -d. -f1-2) && \
@@ -1068,14 +1058,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # `nixl` cannot replace it), and the wheel's libraries, with plugins/ beside
 # them, at /opt/nixl/lib/x86_64-linux-gnu.
 #
-# ldconfig -n is for wheels built before build_nixl stored versioned
-# libraries under their sonames.  Those carry prometheus-cpp as
-# libcore.so.1.3.0 and libpull.so.1.3.0 with no libcore.so.1.3 or
-# libpull.so.1.3 beside them, which is what the telemetry exporters ask the
-# loader for (the directory itself they reach through their own RUNPATH).
-# Without the links, creating a NIXL agent with the Prometheus exporter that
-# compose selects fails with "Failed to load telemetry plugin", and the
-# lmcache server with it.  On a repaired wheel it changes nothing.
+# Workaround: ldconfig -n adds the soname links that wheels published before
+# build_nixl's soname fix lack (see there); without them the lmcache server
+# fails with "Failed to load telemetry plugin".  A no-op on a current wheel.
+# Remove once no release (nightly-rdna included) ships such a wheel.
 COPY docker/base/nixl_rocm_shim.py /opt/nixl/lib/python3/dist-packages/nixl/__init__.py
 RUN _libs=$(python3 -c 'import sysconfig; print(sysconfig.get_path("platlib"))')/.nixl_rocm.mesonpy.libs && \
     test -f "${_libs}/plugins/libplugin_POSIX.so" && \

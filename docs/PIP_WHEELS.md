@@ -41,48 +41,6 @@ There is a single `nixl_rocm` wheel, not one per image. NIXL is built once in
 `aic-lmcache` inherit that one build, so the wheel the release publishes is the
 same artifact both images run.
 
-## Docker images from the wheels
-
-`make build-from-wheels` assembles `aic-vllm` and `aic-lmcache` from a release's
-wheels instead of compiling them, for a node that should run the stack without
-the source builds. It takes minutes, and the images carry the tags `make build`
-gives them, so `make up` runs either.
-
-```bash
-make ensure-buildx                        # once, if docker has no buildx plugin
-make build-from-wheels ROCM_ARCH=gfx950   # the nightly release
-```
-
-It downloads the release's wheels to `wheels-release/<tag>/`, checks that they
-carry GPU code for `ROCM_ARCH`, and bakes the `from-wheels` group: an `aic-base`
-from the `torch`, `torchvision`, `triton` and `nixl_rocm` wheels on the same
-ROCm runtime packages as the source build, then the two images on top of it.
-The full ROCm image is not pulled: the apt key of the runtime packages is
-downloaded from AMD instead. No wheel holds the sidecars (`aic-hsa-snoop` and
-the two exporters), which build as in `make build`, on plain Ubuntu and
-Debian.
-
-| Variable | Default | |
-| --- | --- | --- |
-| `WHEELS_RELEASE` | `nightly` | Release tag to download; pick the one that covers your GPU (table above). Empty skips the download |
-| `WHEELS_REPO` | `ROCm/rocm-aic` | Repository of the release |
-| `AIC_WHEELS_SRC` | `wheels-release/<tag>` | Directory the wheels are downloaded to and installed from |
-
-To build from wheels you already have (the run artifact of a PR, or `make wheels`):
-
-```bash
-make build-from-wheels WHEELS_RELEASE= AIC_WHEELS_SRC=$PWD/wheels-out
-```
-
-An image built this way is not the source-built one:
-
-- `libamdhip64` is the packaged library, not the patched build that fixes the
-  signal ring of cross-process GPU events. Both images replace those events
-  with a producer-side sync, so the stack does not use the ring.
-- NIXL is the `nixl_rocm` wheel, without UCX. The POSIX and AIS_MT backends
-  load; the UCX backend does not.
-- AITER kernels are compiled on first use, as in a default `make build`.
-
 ## Compatibility — read before installing
 
 These are **not** manylinux wheels:
@@ -99,27 +57,45 @@ These are **not** manylinux wheels:
 - The `nixl_rocm` wheel bundles `libnixl` + the NIXL/UCX plugin `.so`s,
   but the **ROCm runtime (`libamdhip64`), hipFile and UCX are external
   dependencies** — they must already be on the loader path of the host.
-  The source-built image has all three; an image from
-  `make build-from-wheels` has no UCX. The POSIX plugin also needs
-  `liburing2` and `libaio1t64`. It installs the `nixl_rocm` import package;
-  the `nixl` compatibility shim is applied only inside the image.
-- The UCX plugin needs `libucp.so.0` and `libucs.so.0` on the loader path or
-  in `/opt/rocnixl-ucx/lib`, where the source-built image keeps them. Where
-  they are not found, creating an agent with the default configuration fails
-  with `NIXL_ERR_NOT_FOUND`, because `backends` defaults to `["UCX"]`: pass
+  The POSIX plugin also needs `liburing2` and `libaio1t64`. It installs the
+  `nixl_rocm` import package; the `nixl` compatibility shim is applied only
+  inside the image.
+- Without UCX (`libucp.so.0`, `libucs.so.0`) on the loader path, creating an
+  agent with the default configuration fails with `NIXL_ERR_NOT_FOUND`,
+  because `backends` defaults to `["UCX"]`. Pass
   `nixl_agent_config(backends=[])` and create the POSIX or AIS_MT backend
   explicitly.
-- An older wheel cannot load its Prometheus telemetry exporters. If the
-  installed wheel carries `libcore.so.1.3.0` rather than `libcore.so.1.3`,
-  creating an agent fails when `NIXL_TELEMETRY_EXPORTER` is `prometheus` or
-  `prometheus_mp`. Leave that exporter unset with such a wheel, reinstall the
-  current wheel with `pip install --force-reinstall --no-deps` (the version
-  is the same, so a plain install keeps the old copy), or use
-  `make build-from-wheels`, whose image adds the library names the exporters
-  look for.
+- If creating an agent fails with `NIXL_TELEMETRY_EXPORTER=prometheus`, the
+  wheel predates a packaging fix. Reinstall it with
+  `pip install --force-reinstall --no-deps`, or leave the exporter unset.
 
 These wheels are a convenience for reproducing the stack outside the
 container; the supported deployment is still the Docker image.
+
+## Docker images from the wheels
+
+`make build-from-wheels` builds `aic-vllm` and `aic-lmcache` from a release's
+wheels instead of compiling them. It takes minutes, and the images carry the
+tags `make build` gives them, so `make up` runs either.
+
+```bash
+make ensure-buildx                        # once, if docker has no buildx plugin
+make build-from-wheels ROCM_ARCH=gfx950   # the nightly release
+```
+
+It downloads the release's wheels to `wheels-release/<tag>/`, checks that they
+carry GPU code for `ROCM_ARCH`, and builds the images from them. Pick the
+release with `WHEELS_RELEASE=<tag>` (default `nightly`; see the table above);
+the other variables are in [ENVIRONMENT.md](ENVIRONMENT.md).
+
+To build from wheels you already have (the run artifact of a PR, or `make wheels`):
+
+```bash
+make build-from-wheels WHEELS_RELEASE= AIC_WHEELS_SRC=$PWD/wheels-out
+```
+
+Unlike the source-built image, it has no UCX: NIXL's POSIX and AIS_MT backends
+load, the UCX backend does not.
 
 ## Building the wheels yourself
 

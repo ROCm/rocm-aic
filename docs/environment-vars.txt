@@ -87,8 +87,8 @@ BAKE_OUTPUT_FLAG: Output flag `make build` passes to bake (`--load`, `--push`)
 WHEELS_DIR: Where the `wheels` bake group writes the pip wheels, one directory per wheel target; `make wheels` flattens them
 WHEELS_REPO: GitHub repository `make build-from-wheels` downloads the wheels from
 WHEELS_RELEASE: Release tag `make build-from-wheels` downloads the wheels of. Empty skips the download and builds from what `AIC_WHEELS_SRC` holds
-AIC_WHEELS_SRC: Directory of published wheels the `from-wheels` bake group installs. `make build-from-wheels` downloads into it and removes wheels the release no longer lists
-AIC_PUBLISHED_PREFIX: Registry `make build-from-wheels` pulls `aic-hsa-snoop` from, with the trailing `/`. The image is built instead when its tag is not published there
+AIC_WHEELS_SRC: Directory `make build-from-wheels` installs the wheels from. When `WHEELS_RELEASE` is set, it downloads into it and deletes wheels the release no longer lists
+AIC_PUBLISHED_PREFIX: Registry `make build-from-wheels` pulls `aic-hsa-snoop` from, with the trailing `/`
 BUILDX_PLUGIN_VERSION: `docker buildx` plugin version `make ensure-buildx` installs when the plugin is missing
 VLLM_TARGET_DEVICE: vLLM build target: `rocm` compiles the GPU kernels, `empty` compiles none (the emulation image)
 AIC_UCX_FAST: `1` builds a minimal UCX; `make dist-build-fast` sets it
