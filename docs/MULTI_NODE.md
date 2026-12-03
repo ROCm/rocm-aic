@@ -154,6 +154,8 @@ is the shape: hosts in `aic_nodes` and one in `aic_router`. Then
 `make multi-node-deploy MN_INVENTORY=<file>` runs the same two playbooks.
 Every default is in
 [multi-node/ansible/group_vars/all.yml](../multi-node/ansible/group_vars/all.yml).
+Override them as host variables in the inventory, or with `-e`: that file
+outranks a group's `vars:` in the inventory, which ansible silently ignores.
 
 Not there yet:
 
