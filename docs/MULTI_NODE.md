@@ -145,7 +145,9 @@ renders it, and it runs the same without ansible.
 | `172.30.3.N:9091`, `:19090`, `:9100` | node N's LMCache, NIXL and node_exporter metrics |
 | `127.0.0.1:2621+N` | node N's SSH |
 
-Nothing is published beyond loopback and the fleet's own bridge.
+Nothing else is published beyond loopback and the fleet's own bridge. The
+exception is the llm-d router (EPP): it has no bind-address option, so its
+`:9002`, `:9003` and `:9095` listen on every interface of this host.
 
 ## On real hosts
 
@@ -156,6 +158,12 @@ Every default is in
 [multi-node/ansible/group_vars/all.yml](../multi-node/ansible/group_vars/all.yml).
 Override them as host variables in the inventory, or with `-e`: that file
 outranks a group's `vars:` in the inventory, which ansible silently ignores.
+
+Nothing in the deployment authenticates. A serving node publishes vLLM
+(`:8000`), LMCache (`:9091`) and NIXL (`:19090`) metrics on every interface,
+and the router's EPP listens on `:9002`, `:9003` and `:9095` on every
+interface of the router host. Firewall them: a node's ports open to the
+router host only, the EPP's to nobody else.
 
 Not there yet:
 
