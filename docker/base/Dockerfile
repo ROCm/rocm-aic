@@ -21,7 +21,9 @@
 #   build_nixl        NIXL built from source (uses ROCm headers)      (section 2d)
 #   wheels            scratch image holding just the nixl_rocm wheel (--target wheels)
 #   build_clr_patch   patched libamdhip64.so (IPC event ring fix)     (section 2e)
-#   runtime           Ubuntu 26.04 + 13 ROCm runtime pkgs + torch + NIXL (section 3)
+#   rocm-apt          the ROCm apt key and source list (from ROCM_APT_FROM)
+#   runtime-os        Ubuntu 26.04 + 13 ROCm runtime pkgs             (section 3)
+#   runtime           runtime-os + torch + NIXL from the build stages (default)
 #
 # Build args: docker/docker-bake.hcl is the only owner of every pin, URL and
 # base image, so no ARG here has a default and each consuming stage stops when
@@ -43,8 +45,10 @@ ARG ROCM_BASE_IMAGE
 # Runtime base: plain Ubuntu + AMD apt repo + 13 ROCm runtime packages.  AMD
 # publishes only the -full variant of rocm/dev-ubuntu-26.04, so the runtime
 # stage starts from Ubuntu instead; the AMD apt signing key is COPYed from the
-# base stage.
+# rocm-apt stage.
 ARG ROCM_RUNTIME_IMAGE
+# The stage rocm-apt starts from; see there.
+ARG ROCM_APT_FROM
 
 # Empty default for the `pip-wheels` build context.  A caller that passes
 # --build-context pip-wheels=<dir> overrides this stage exactly as before.
@@ -671,7 +675,18 @@ RUN cmake -G Ninja \
     echo "libamdhip64.so built OK"
 
 # =============================================================================
-# runtime — plain ROCm image + 13 ROCm runtime packages + torch + NIXL.
+# rocm-apt — the ROCm apt signing key and source list runtime-os installs from.
+#
+# ROCM_APT_FROM names the stage they come from.  Today that is `base`, the full
+# ROCm image: a source build has it anyway, and the repo URL then follows that
+# image (ROCm 10.0 moved it).
+# =============================================================================
+# hadolint ignore=DL3006
+FROM ${ROCM_APT_FROM} AS rocm-apt
+
+# =============================================================================
+# runtime-os — plain ROCm image + 13 ROCm runtime packages.  `runtime` adds
+# torch and NIXL on top.
 #
 # Starts FROM ubuntu:26.04 instead of the -full ROCm image (~18 GB).  AMD
 # stopped publishing a lightweight runtime image (no -full suffix) for Ubuntu
@@ -702,7 +717,7 @@ RUN cmake -G Ninja \
 # --build-context base=oci-layout://... so they get a fully working torch env.
 # =============================================================================
 # hadolint ignore=DL3006
-FROM ${ROCM_RUNTIME_IMAGE} AS runtime
+FROM ${ROCM_RUNTIME_IMAGE} AS runtime-os
 
 ARG ROCM_VERSION
 ARG ROCM_BASE_IMAGE
@@ -752,8 +767,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 #   python3-pip   the one pip for the stack: aic-vllm and aic-lmcache inherit it
 #                 for their own installs, and it stays in the images (the
 #                 rocjitsu VM test and the accuracy job pip-install in them)
-# Key and sources list copied from the build-time base stage so that the repo
-# URL tracks the base image automatically (ROCm 10.0 changed the URL).
+# Key and sources list from the rocm-apt stage.
 #
 # amdrocm-runtime-dev carries the HIP development headers AITER's JIT needs
 # (hip/hip_runtime.h and friends), but Depends on amdrocm-llvm-dev: 2 GB of
@@ -778,8 +792,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 #   - the packaged libamdhip64 is emptied: the patched build is copied over it
 #     in a RUN of its own below, so this layer need not carry the original and
 #     a CLR_REF or patch change does not re-run this RUN.
-COPY --from=base /etc/apt/keyrings/amdrocm.gpg /etc/apt/keyrings/amdrocm.gpg
-COPY --from=base /etc/apt/sources.list.d/rocm.list /etc/apt/sources.list.d/amdrocm.list
+COPY --from=rocm-apt /etc/apt/keyrings/amdrocm.gpg /etc/apt/keyrings/amdrocm.gpg
+COPY --from=rocm-apt /etc/apt/sources.list.d/rocm.list /etc/apt/sources.list.d/amdrocm.list
 # hadolint ignore=SC2046,SC2086,DL3008
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
@@ -894,6 +908,17 @@ RUN ln -sfn "/opt/rocm/core/lib/llvm/bin/clang++" /usr/local/bin/c++ && \
 
 ENV PIP_ROOT_USER_ACTION=ignore \
     PIP_BREAK_SYSTEM_PACKAGES=1
+
+# =============================================================================
+# runtime — runtime-os + the Python stack from the build stages.  Last, so it
+# is what a build with no --target produces.
+# =============================================================================
+FROM runtime-os AS runtime
+
+ARG ROCM_VERSION
+ARG ROCM_ARCH
+
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # torch, torchvision, triton and nixl-rocm with their dependencies.  numpy and
 # setuptools are capped to what vLLM resolves to (numba needs numpy < 2.5, vLLM

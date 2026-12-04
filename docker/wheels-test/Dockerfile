@@ -47,6 +47,11 @@ ARG AIC_BASE_IMAGE=ghcr.io/rocm/rocm-aic/aic-base:gfx1250
 # The wheel set downloaded from the release, as a build context.
 FROM scratch AS wheels
 
+# aic-base.  A `base` build context replaces this stage, to build on an aic-base
+# that is not published.
+# hadolint ignore=DL3006
+FROM ${AIC_BASE_IMAGE} AS base
+
 # =============================================================================
 # vllm — aic-base + the vllm / amd_aiter / lmcache wheels.
 #
@@ -58,8 +63,7 @@ FROM scratch AS wheels
 # positionally-decoded msgpack payloads with no version negotiation, so a
 # mismatched client/server pair misroutes calls instead of failing cleanly.
 # =============================================================================
-# hadolint ignore=DL3006
-FROM ${AIC_BASE_IMAGE} AS vllm
+FROM base AS vllm
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
@@ -178,8 +182,7 @@ ENTRYPOINT ["python3", "-m", "vllm.entrypoints.openai.api_server"]
 # applies the edit to one that was not, and fails the build if it can do
 # neither.
 # =============================================================================
-# hadolint ignore=DL3006
-FROM ${AIC_BASE_IMAGE} AS lmcache
+FROM base AS lmcache
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
