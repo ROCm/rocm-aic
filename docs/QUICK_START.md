@@ -96,6 +96,8 @@ Charts are written to `logs/manual/plots/` (`cliff-throughput.png`,
 
 ## Next steps
 
+- [MULTI_NODE.md](MULTI_NODE.md): serve from several AIC nodes behind an llm-d
+  router.
 - [SLURM_SPUR.md](SLURM_SPUR.md): full sweeps on a Slurm cluster.
 - [METRICS_TELEMETRY.md](METRICS_TELEMETRY.md): Prometheus metrics and dashboards.
 - [EMULATE.md](EMULATE.md): run without a GPU using the CPU emulator.

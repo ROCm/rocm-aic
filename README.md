@@ -94,6 +94,8 @@ make up HF_TOKEN=hf_... NVME_DATA=/mnt/nvme VLLM_MODEL=Qwen/Qwen2.5-7B-Instruct
 
 [docs/QUICK_START.md](docs/QUICK_START.md) covers the full flow: build, serve,
 benchmark and plot. For Slurm clusters see [docs/SLURM_SPUR.md](docs/SLURM_SPUR.md).
+To serve from several nodes behind an [llm-d](https://llm-d.ai) router, see
+[docs/MULTI_NODE.md](docs/MULTI_NODE.md).
 
 ## Metrics & Observability
 

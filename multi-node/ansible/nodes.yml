@@ -1,0 +1,115 @@
+# Bring up the AIC serving stack on every node in group aic_nodes.
+#
+# Each node is self-contained: its own images, its own HF cache, its own
+# LMCache L1 and L2.  Nothing here makes one node depend on another.
+- name: Serve AIC on each node
+  hosts: aic_nodes
+  become: true
+  gather_facts: false
+
+  tasks:
+    - name: Check the serving mode
+      ansible.builtin.assert:
+        that: aic_serving_mode == 'emulate'
+        fail_msg: >-
+          aic_serving_mode={{ aic_serving_mode }} is not implemented yet; only
+          'emulate' is.  The gpu mode (the real lmcache + vllm services) is
+          the next stage.
+        quiet: true
+
+    - name: Wait for the node to answer SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Prepare the data disk
+      when: aic_data_device | length > 0
+      block:
+        - name: Read the data disk's filesystem type
+          ansible.builtin.command: blkid -o value -s TYPE {{ aic_data_device | quote }}
+          register: aic_blkid
+          changed_when: false
+          failed_when: aic_blkid.rc not in [0, 2]
+
+        # -K: no discard pass.  The disk has no filesystem, so there is
+        # nothing to discard, and on a large sparse disk the pass is minutes.
+        - name: Format the data disk (blank disks only)
+          ansible.builtin.command: mkfs.xfs -q -K {{ aic_data_device | quote }}
+          when: aic_blkid.rc == 2
+
+        # blkid printed nothing for a disk formatted just now.
+        - name: Mount the data disk
+          ansible.posix.mount:
+            path: "{{ aic_data_dir }}"
+            src: "{{ aic_data_device }}"
+            fstype: "{{ aic_blkid.stdout | trim | default('xfs', true) }}"
+            opts: defaults,nofail
+            state: mounted
+
+    - name: Install the distribution's Docker and compose plugin
+      when: aic_install_docker | bool
+      ansible.builtin.apt:
+        name: [docker.io, docker-compose-v2]
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create the compose directories
+      ansible.builtin.file:
+        path: "{{ aic_root }}/{{ item }}"
+        state: directory
+        mode: "0755"
+      loop: [docker, multi-node]
+
+    - name: Copy the compose files
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../../{{ item }}"
+        dest: "{{ aic_root }}/{{ item }}"
+        mode: "0644"
+      loop:
+        - docker/docker-compose.yml
+        - multi-node/node-compose.yml
+
+    - name: Store the HF token for the control script
+      ansible.builtin.copy:
+        dest: "{{ aic_root }}/hf-token"
+        content: "{{ aic_hf_token }}"
+        mode: "0600"
+      when: aic_hf_token | length > 0
+      no_log: true
+
+    - name: Install the node's control script
+      ansible.builtin.template:
+        src: aic-node.sh.j2
+        dest: /usr/local/bin/aic-node
+        mode: "0755"
+
+    - name: Pull the images
+      ansible.builtin.command: docker pull -q {{ item | quote }}
+      loop: ["{{ aic_vllm_image }}", "{{ aic_lmcache_image }}"]
+      register: aic_pull
+      changed_when: false
+      retries: 3
+      delay: 10
+      until: aic_pull.rc == 0
+
+    - name: Start LMCache and vLLM
+      ansible.builtin.command: /usr/local/bin/aic-node up
+
+    - name: Wait for vLLM to serve the model
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ aic_vllm_port }}/v1/models"
+        return_content: true
+      register: aic_models
+      until: aic_models.status == 200 and aic_model in aic_models.content
+      retries: "{{ (aic_ready_timeout_s | int) // 10 }}"
+      delay: 10
+
+    - name: Record the image digests this node serves from
+      ansible.builtin.command: >-
+        docker image inspect --format '{{ '{{' }}index .RepoDigests 0{{ '}}' }}'
+        {{ aic_vllm_image | quote }} {{ aic_lmcache_image | quote }}
+      register: aic_digests
+      changed_when: false
+
+    - name: Show what is serving
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} ({{ aic_node_address }}): {{ aic_digests.stdout_lines | join(', ') }}"

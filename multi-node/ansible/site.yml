@@ -1,0 +1,3 @@
+# Serving nodes first, then the router that points at them.
+- import_playbook: nodes.yml
+- import_playbook: router.yml

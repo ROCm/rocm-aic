@@ -148,6 +148,7 @@ with the Slurm job's own knobs.
 | Variable | Meaning |
 |---|---|
 | `AIC_ACCURACY_MODEL` | Model to score. Must match what the arms are serving. |
+| `AIC_ACCURACY_LIMIT` | Cap gsm8k items scored per arm; widens the absolute floor by 3× the binomial SE. |
 | `AIC_ACCURACY_BASELINE_SAMPLES` | Baseline answers from an earlier pass, as JSON lines; otherwise the baseline URL is scored. |
 | `AIC_ACCURACY_REQUIRED` | `1` = an unreachable endpoint fails instead of skipping. Set by the CI driver. |
 | `AIC_ACCURACY_CONCURRENT` | `lm_eval` request concurrency. Above 1, answers depend on request timing. |
@@ -167,12 +168,10 @@ arm (σ = 0.0032) and left out the √2 for a difference of two arms. Measured
 across nightly runs at 32 requests in flight, one arm moved by σ ≈ 0.007 and
 the difference by σ ≈ 0.010, so 0.02 was ~2σ and failed healthy runs.
 
-**Every phase scores the same 1319 items, and there is deliberately no item-cap
-knob.** `FLOOR_RTOL = 0.05` is computed for the full set of
-questions, and would have to be modified to account for smaller sample size
-if we ever scored a subset of questions. For a short local run, pass `--limit`
-to `lm_eval` in `_score()` on a scratch commit rather than reintroducing the
-knob.
+**Every phase scores the same items**, 1319 by default. `FLOOR_RTOL = 0.05` is
+computed for the full set of questions, so a capped run cannot simply reuse it:
+setting `AIC_ACCURACY_LIMIT` widens the absolute floor by 3× the binomial
+standard error to compensate. `make accuracy-test-very-fast` caps at 100 items.
 
 **Each scoring pass sends one request at a time**, ~4.5 min per pass on an
 MI355X against ~1 min at 32 in flight. Concurrency is what made the arms

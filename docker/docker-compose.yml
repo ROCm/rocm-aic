@@ -653,11 +653,11 @@ services:
     depends_on: [loki]
 
   # prometheus: scrapes all stack targets by container name via the aic network.
-  # Behind the `monitoring` profile — start with `make up-monitoring` or
+  # Behind the `monitoring` profile — start with `make up` or
   # `docker compose --profile cache --profile monitoring up`.
   # TSDB written to AIC_METRICS_DIR (default: ../logs/prometheus).
   # PROM_UID/PROM_GID must be set so prometheus can write the TSDB dir;
-  # `make up-monitoring` sets them automatically to the current user.
+  # `make up` sets them automatically to the current user.
   # No host port: Grafana and every script query it by name on the bridge.
   # ---------------------------------------------------------------------------
   prometheus:

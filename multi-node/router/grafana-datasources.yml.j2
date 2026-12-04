@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# uid "prometheus" is the one the AIC dashboards reference.
+apiVersion: 1
+datasources:
+  - name: Prometheus
+    type: prometheus
+    uid: prometheus
+    access: proxy
+    url: http://127.0.0.1:{{ aic_prometheus_port }}
+    isDefault: true
+    jsonData:
+      timeInterval: 15s
