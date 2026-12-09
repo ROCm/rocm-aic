@@ -76,10 +76,10 @@ ansible-playbook -i my-inventory.yml multi-node/ansible/router.yml
 ```
 
 Such a node must publish its vLLM port and its metrics ports on the host. A
-stack started with `make up` publishes none of them as its clients run on its
-private Docker bridge. `nodes.yml` adds
-[multi-node/node-compose.yml](../multi-node/node-compose.yml) publishes
-these ports for you.
+stack started with `make up` publishes none of them, as its clients run on its
+private Docker bridge. `nodes.yml` layers
+[multi-node/node-compose.yml](../multi-node/node-compose.yml) over the stack,
+which publishes these ports for you.
 
 | Variable | Default | What |
 | --- | --- | --- |
@@ -87,9 +87,10 @@ these ports for you.
 | `aic_vllm_port` | `8000` | The node's vLLM port (OpenAI API and `/metrics`) |
 | `aic_model` | `Qwen/Qwen3-8B` | The model the nodes serve. The router checks for it too, so set it once for every host: `-e aic_model=...` |
 
-The metrics ports (`9091`, `19090`, `9100`) can edited in
+The metrics ports (`9091`, `19090`, `9100`) can be edited in
 [multi-node/router/prometheus.yml.j2](../multi-node/router/prometheus.yml.j2).
-Only required for Prometheus and Grafana observability.
+They are only needed for Prometheus and Grafana; routing uses the vLLM port
+alone.
 
 ### Emulated fleet on one workstation
 
@@ -98,13 +99,22 @@ what multi-node serving with AIC looks like.
 
 Nine QEMU guests on this host serve as the nodes, and this host is the router.
 Each guest runs the real vLLM server, LMCache and NIXL L2 on its own emulated
-NVMe, with an [emulated](EMULATE.md) forward pass in vLLM.
+NVMe, with an [emulated](EMULATE.md) forward pass in vLLM. Each guest also
+has an emulated gfx1250 GPU (rocjitsu) with `amdgpu` loaded on it, and an
+emulated RDMA NIC (ernic) on a mesh with the other guests.
 
 Additional prerequisites:
 
-- `/dev/kvm`, and qemu-tool from
+- `/dev/kvm`, and qemu-tool **v3.0.0 or newer** from a checkout of
   [qemu-minimal](https://github.com/sbates130272/qemu-minimal):
-  `uv tool install -e <qemu-minimal checkout>/qemu`.
+  `uv tool install -e <qemu-minimal checkout>/qemu`. Check with
+  `qemu-tool --version`; older releases do not take the fleet file. Keep the
+  checkout: `make fleet-devices` uses its ansible roles, and finds it through
+  the `-e` (editable) install. Set `FLEET_QEMU_MINIMAL=<checkout>` if you
+  installed qemu-tool another way.
+- Docker on this host that can run and build containers as you: the firmware
+  for the emulated GPU is generated in the rocjitsu image, and the RDMA mesh
+  builds a small helper image.
 - ~57 GiB free in `/dev/shm`: each guest is 4 vCPU / 6 GiB, and guest RAM
   lives there. Change `<vm-vmem>`, `<vm-shm-size>` and `<vm-count>` in
   [multi-node/qemu-fleet.xml](../multi-node/qemu-fleet.xml) on a smaller host.
@@ -115,14 +125,33 @@ The steps match the ones for real nodes:
 
 ```bash
 make fleet-up        # boot aic-1..aic-9 (~1 min)
-make fleet-deploy    # write their inventory, nodes.yml on every guest (~7 min the first time)
+make fleet-devices   # load amdgpu on each emulated GPU, check RDMA between guests (~1 min)
+make fleet-deploy    # write their inventory, nodes.yml on every guest
 make fleet-router    # router.yml on this host (~1 min)
 make fleet-smoke     # check routing and caching through the router (~10 s)
 ```
 
-`make fleet-all` runs all four. The nodes do not talk to each other: they
-share no storage and have no LMCache coordinator. Each carries an emulated
-gfx1250 GPU (rocjitsu), but is not used.
+`make fleet-all` runs all five. The first `fleet-deploy` pulls ~2.8 GB of
+images into every guest, which takes 7 to 20 minutes depending on the
+network; later runs take about 6 minutes.
+
+`make fleet-devices` does for the guests what a cluster node has from boot:
+
+- **GPU.** It installs the two firmware files `amdgpu` needs that no package
+  ships, generated from the rocjitsu image serving the guest, and loads
+  `amdgpu` with the image's `amdgpu-probe`. After it, `rocminfo` in a guest
+  lists a `gfx1250` device and HIP programs run on it. These are qemu-tool's
+  own steps (its `rocjitsu_setup` role), run from its checkout.
+- **RDMA.** The guests' NICs share a mesh and an L2 network, addressed
+  `192.168.100.1N` on interface `rocm-ernic0`. The target checks every port
+  is active and sends an RDMA ping (`rping`) from each guest to the next.
+
+The serving stack uses neither yet: vLLM runs the emulated forward pass on
+CPU, and the nodes share no storage and have no LMCache coordinator.
+
+`amdgpu` does not stay loaded across a guest boot, and the serving containers
+do not restart with the guest. After `make fleet-down`, bring the fleet back
+with `make fleet-all`; it keeps the guests' disks, so nothing is pulled again.
 
 Fleet-specific addresses:
 
@@ -130,11 +159,13 @@ Fleet-specific addresses:
 | --- | --- |
 | `172.30.3.N:8000` | Node `aic-N`'s vLLM |
 | `172.30.3.N:9091`, `:19090`, `:9100` | Node `aic-N`'s LMCache, NIXL and node_exporter metrics |
+| `192.168.100.1N` (inside the guests) | Node `aic-N`'s RDMA NIC, reachable from the other guests only |
 | `make fleet-ssh G=aic-N` | A shell on node `aic-N` |
 
 The fleet has its own compose project (`aic-multinode`), subnet
 (172.30.0.0/16) and SSH ports (from 2622), so it runs beside other qemu-tool
-stacks.
+stacks. qemu-tool moves the SSH ports up when a port is taken; `make
+fleet-ssh` reads the ones in use.
 
 ## Use it
 
@@ -168,10 +199,17 @@ for addr in <node addresses>; do
 done
 ```
 
-**Grafana**: <http://127.0.0.1:3300> (anonymous viewer). The home dashboard,
-*AIC Multi-Node*, shows the router's view (ready endpoints, scheduling rate,
-per-node queue) and per-node vLLM, LMCache and host panels. *AIC Overview*,
-the single-node dashboard, shows the same data summed over the nodes.
+**Grafana**: <http://127.0.0.1:3300> (anonymous viewer), with three
+dashboards in folder *AIC*:
+
+- *AIC Multi-Node*, the home dashboard: a summary of the router and per-node
+  vLLM, LMCache and host panels.
+- *AIC llm-d Router*: the router in detail. Traffic and errors at the
+  gateway, where the scheduler sent each request and how long it took to
+  decide, the router's view of each node's queue and KV-cache use, and how
+  much of each prompt it predicted was already cached on the node it chose.
+- *AIC Overview*, the single-node dashboard: the same data summed over the
+  nodes.
 
 **Prometheus**: <http://127.0.0.1:9098/targets> lists every scrape target;
 all should be `UP`. Each node's series carry `node="<inventory name>"`.
@@ -220,9 +258,11 @@ only, and the EPP ports to nothing outside the router host.
 - **GPU serving nodes.** `nodes.yml` deploys only the emulated stack
   (`aic_serving_mode: emulate`). Deploying the GPU `lmcache` + `vllm`
   services is the next stage.
-- **No node_exporter on serving nodes.** The playbooks do not start one, so
-  the per-node host panels stay empty unless the node runs its own on
-  `:9100`.
+- **No node_exporter on real serving nodes.** The playbooks do not start one,
+  so the per-node host panels stay empty unless the node runs its own on
+  `:9100`. The fleet's guests do: their image ships one.
+- **The fleet's GPU and RDMA are not used for serving.** `make fleet-devices`
+  brings both up, but the nodes serve with the emulated forward pass.
 - **The router's endpoint list is static.** A node that goes away stays in it
   until `router.yml` runs again.
 - **`make multi-node-smoke` and `make multi-node-router-down` need the router

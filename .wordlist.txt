@@ -410,3 +410,6 @@ subnet
 vCPU
 VMs
 xml
+ernic
+NIC
+NICs

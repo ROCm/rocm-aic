@@ -512,6 +512,7 @@ FLEET_STATE: Directory holding qemu-tool stack directories
 FLEET_STACK: The fleet's qemu-tool stack directory (compose file, inventories)
 FLEET_IMAGES: Directory of the guests' disk images
 FLEET_KEY: SSH private key the guests accept
+FLEET_QEMU_MINIMAL: qemu-minimal checkout whose ansible roles `fleet-devices` uses; found from the installed qemu-tool
 AIC_ROUTER_DIR: Router node's rendered configuration (endpoints file, compose file)
 AIC_ROUTER_URL: OpenAI API base URL of the router, used by `fleet-smoke`
 MN_INVENTORY: Ansible inventory of real hosts for `multi-node-deploy`

@@ -704,6 +704,7 @@ The serving nodes' and router node's own settings are ansible variables, in
 | `FLEET_STACK` | `$(FLEET_STATE)/$(FLEET_PROJECT)` | `mk/fleet.mk` | The fleet's qemu-tool stack directory (compose file, inventories) |
 | `FLEET_IMAGES` | `$(or $(XDG_DATA_HOME),$(HOME)/.local/share)/qemu-tool/images` | `mk/fleet.mk` | Directory of the guests' disk images |
 | `FLEET_KEY` | `$(or $(XDG_DATA_HOME),$(HOME)/.local/share)/qemu-tool/quickstart-key/id_rsa` | `mk/fleet.mk` | SSH private key the guests accept |
+| `FLEET_QEMU_MINIMAL` | `$(shell $(REPO_ROOT)/multi-node/qemu-minimal-root.sh)` | `mk/fleet.mk` | qemu-minimal checkout whose ansible roles `fleet-devices` uses; found from the installed qemu-tool |
 | `AIC_ROUTER_DIR` | `$(or $(XDG_STATE_HOME),$(HOME)/.local/state)/aic-router` | `mk/fleet.mk` | Router node's rendered configuration (endpoints file, compose file) |
 | `AIC_ROUTER_URL` | `http://127.0.0.1:8081` | `mk/fleet.mk` | OpenAI API base URL of the router, used by `fleet-smoke` |
 | `MN_INVENTORY` | (empty) | `mk/fleet.mk` | Ansible inventory of real hosts for `multi-node-deploy` |
