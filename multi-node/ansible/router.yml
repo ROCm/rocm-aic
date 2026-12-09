@@ -65,6 +65,7 @@
         - {src: "{{ aic_router_src }}/epp-config.yaml", dest: epp/config.yaml, svc: epp}
         - {src: "{{ aic_router_src }}/grafana-dashboards.yml", dest: grafana/dashboards.yml, svc: grafana}
         - {src: "{{ aic_router_src }}/grafana/dashboards/aic-multi-node.json", dest: grafana/dashboards/aic-multi-node.json, svc: grafana}
+        - {src: "{{ aic_router_src }}/grafana/dashboards/aic-llm-d.json", dest: grafana/dashboards/aic-llm-d.json, svc: grafana}
         - {src: "{{ aic_repo_root }}/monitoring/grafana/dashboards/aic-overview.json", dest: grafana/dashboards/aic-overview.json, svc: grafana}
       register: aic_router_static
 

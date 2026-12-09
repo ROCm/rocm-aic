@@ -471,8 +471,9 @@ help:
 	    'make test-rocjitsu-local' 'Boot QEMU VM with emulated gfx1250, run vllm-reset-test'
 	@printf '\n$(_AIC_B)$(_AIC_X)MULTI-NODE (docs/MULTI_NODE.md)$(_AIC_R)\n'
 	@printf '  $(_AIC_G)%-32s$(_AIC_R) %s\n' \
-	    'make fleet-all' 'Boot 9 QEMU nodes, serve AIC on each, route with llm-d, test' \
-	    'make fleet-up' 'Boot the 9 QEMU guests (qemu-tool)' \
+	    'make fleet-all' 'Boot 9 QEMU nodes, bring up GPU + RDMA, serve AIC, route with llm-d, test' \
+	    'make fleet-up' 'Boot the 9 QEMU guests (qemu-tool >= 3.0.0)' \
+	    'make fleet-devices' 'Load amdgpu on each guest'"'"'s emulated GPU, check RDMA between guests' \
 	    'make fleet-deploy' 'Serve AIC (emulated vLLM + LMCache) on every guest' \
 	    'make fleet-router' 'llm-d router + Envoy + Prometheus + Grafana on this host' \
 	    'make fleet-smoke' 'Functional check through the router' \

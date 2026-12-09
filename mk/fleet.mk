@@ -5,6 +5,8 @@
 #   ansible/nodes.yml   AIC serving stack on every host in group aic_nodes
 #   ansible/router.yml  llm-d router + Envoy + Prometheus + Grafana on aic_router
 #   smoke.py            functional check through the router
+# and, for the QEMU fleet only:
+#   ansible/fleet-devices.yml  amdgpu on each guest's emulated GPU, RDMA check
 #
 # The fleet-* targets supply the nodes as nine QEMU guests on this host
 # (multi-node/qemu-fleet.xml, run by qemu-tool), with this host as the router.
@@ -17,10 +19,11 @@ FLEET_STATE    ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/qemu-tool/stacks
 FLEET_STACK    ?= $(FLEET_STATE)/$(FLEET_PROJECT)
 FLEET_IMAGES   ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/qemu-tool/images
 FLEET_KEY      ?= $(or $(XDG_DATA_HOME),$(HOME)/.local/share)/qemu-tool/quickstart-key/id_rsa
-# Boot only: the guests' serving stack never touches the rocjitsu GPU, and
-# quick-start's own `test` verb moves RDMA traffic between guests.  The
-# guests are sized in the XML, so quick-start must not resize them, and the
-# router node runs the only Prometheus/Grafana.  --key-dir is explicit because
+# Boot only: quick-start's own `test` verb also writes to the guests' NVMe,
+# which holds a node's data once it is deployed.  `fleet-devices` brings the
+# GPU and the RDMA mesh up instead.  The guests are sized in the XML, so
+# quick-start must not resize them, and the router node runs the only
+# Prometheus/Grafana.  --key-dir is explicit because
 # qemu-tool would otherwise pick /var/lib/qemu-tool/quickstart-key where that
 # is writable, and boot the guests with a key FLEET_KEY is not; it names the
 # key id_rsa, so FLEET_KEY must keep that file name.
@@ -30,13 +33,16 @@ FLEET_QS        = qemu-tool quick-start --xml $(FLEET_XML) --stack-dir $(FLEET_S
 FLEET_INV       = -i $(FLEET_STACK)/fleet-inventory.yml -i $(FLEET_STACK)/aic-inventory.yml
 FLEET_ANSIBLE   = ansible-playbook -f 9 $(FLEET_INV) --private-key $(FLEET_KEY) \
                   -e @$(REPO_ROOT)/multi-node/fleet-vars.yml
+# The qemu-minimal checkout qemu-tool is installed from: fleet-devices.yml
+# uses its ansible roles.  Found from the installed qemu-tool.
+FLEET_QEMU_MINIMAL ?= $(shell $(REPO_ROOT)/multi-node/qemu-minimal-root.sh)
 AIC_ROUTER_DIR ?= $(or $(XDG_STATE_HOME),$(HOME)/.local/state)/aic-router
 AIC_ROUTER_URL ?= http://127.0.0.1:8081
 
 # Your inventory for real hosts; see multi-node/ansible/inventory.example.yml.
 MN_INVENTORY   ?=
 
-.PHONY: fleet-preflight fleet-up fleet-deploy fleet-router fleet-smoke fleet-all \
+.PHONY: fleet-preflight fleet-up fleet-devices fleet-deploy fleet-router fleet-smoke fleet-all \
         fleet-ssh fleet-down fleet-inventory \
         multi-node-deploy multi-node-smoke multi-node-router-down
 
@@ -45,6 +51,15 @@ fleet-preflight:
 
 fleet-up:
 	@$(FLEET_QS) --yes up
+
+# Run after every fleet-up: amdgpu does not stay loaded across a guest boot.
+fleet-devices:
+	@test -d "$(FLEET_QEMU_MINIMAL)/ansible/playbooks/roles/rocjitsu_setup" || { \
+	    echo "fleet-devices: no qemu-minimal checkout found; install qemu-tool with" >&2; \
+	    echo "  uv tool install -e <checkout>/qemu, or set FLEET_QEMU_MINIMAL=<checkout>" >&2; exit 2; }
+	@ANSIBLE_ROLES_PATH=$(FLEET_QEMU_MINIMAL)/ansible/playbooks/roles \
+	    ansible-playbook -f 9 -i $(FLEET_STACK)/fleet-inventory.yml --private-key $(FLEET_KEY) \
+	    $(REPO_ROOT)/multi-node/ansible/fleet-devices.yml
 
 fleet-inventory:
 	@$(REPO_ROOT)/multi-node/fleet-inventory.sh $(FLEET_PROJECT) $(FLEET_STACK)/aic-inventory.yml
@@ -61,7 +76,7 @@ fleet-smoke multi-node-smoke:
 
 # Each step needs the one before it, so they must not run in parallel under -j.
 fleet-all:
-	@$(MAKE) --no-print-directory -j1 fleet-up fleet-deploy fleet-router fleet-smoke
+	@$(MAKE) --no-print-directory -j1 fleet-up fleet-devices fleet-deploy fleet-router fleet-smoke
 
 fleet-ssh:
 	@test -n "$(G)" || { echo "usage: make fleet-ssh G=aic-3" >&2; exit 2; }
@@ -72,7 +87,9 @@ fleet-ssh:
 	exec ssh -i $(FLEET_KEY) -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
 	    -o LogLevel=ERROR -p "$$port" ubuntu@127.0.0.1
 
-# The guests' disks are kept; `fleet-up` boots them as they were left.
+# The guests' disks are kept, so a later `fleet-up` boots them with their
+# images and data in place.  Nothing is left running in them: follow it with
+# `fleet-devices` and `fleet-deploy`.
 fleet-down: multi-node-router-down
 	@$(FLEET_QS) --yes down
 

@@ -1,0 +1,154 @@
+# Bring up the emulated devices of a qemu-tool fleet: amdgpu on each guest's
+# rocjitsu gfx1250, and the RDMA mesh between the guests' ernic NICs.
+#
+# For the fleet only (inventory group `fleet`, from qemu-tool's generated
+# fleet-inventory.yml); real nodes come with their devices up.  qemu-tool's
+# `quick-start up` boots the guests and stops there, so this does what its
+# `test` verb does first, by the same means: the rocjitsu_setup role's
+# firmware tasks and the image's own amdgpu-probe.  The role is not copied
+# here; mk/fleet.mk points ANSIBLE_ROLES_PATH at the qemu-minimal checkout.
+#
+# Nothing here is kept across a guest reboot but the firmware files, so
+# `make fleet-up` is followed by `make fleet-devices` every time.
+
+- name: Load amdgpu on the emulated GPU
+  hosts: fleet
+  # Gathered below, once the guest answers: straight after `fleet-up` it may
+  # still be booting, and fact gathering does not wait.
+  gather_facts: false
+  # No play-level become: the firmware role delegates tasks to the
+  # controller.  Each task that needs root in the guest takes it for itself.
+  become: false
+
+  tasks:
+    - name: Wait for the guest to answer SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+    - name: Gather facts
+      ansible.builtin.setup:
+
+    # amdgpu needs two files no package ships: gc_12_1_0_imu.bin, and the
+    # ip_discovery.bin of the rocjitsu build serving this guest.  The role
+    # generates both in that rocjitsu image, on the controller (which needs
+    # Docker), and re-binds the GPU if the driver is already resident.
+    - name: Install the gfx1250 firmware generated from this stack's rocjitsu
+      ansible.builtin.include_role:
+        name: rocjitsu_setup
+        tasks_from: firmware
+      vars:
+        rocjitsu_setup_firmware_live: true
+
+    # /dev/kfd says amdgpu is resident, not that it bound the GPU: the node
+    # is there after a probe that failed.
+    - name: Check whether amdgpu is already resident
+      ansible.builtin.stat:
+        path: /dev/kfd
+      register: aic_kfd
+
+    - name: Ask the probe what state a resident amdgpu is in
+      ansible.builtin.command:
+        cmd: /usr/local/bin/amdgpu-probe --status
+      register: aic_probe_status
+      changed_when: false
+      failed_when: false
+      when: aic_kfd.stat.exists
+
+    # The image's wrapper, not a bare modprobe: it carries the emulation
+    # parameters, and refuses a resident module, where modprobe would discard
+    # them and return 0.
+    - name: Probe amdgpu with the emulation parameters
+      become: true
+      ansible.builtin.command:
+        cmd: /usr/local/bin/amdgpu-probe
+      when: >-
+        not aic_kfd.stat.exists
+        or (aic_probe_status.stdout | default('') | trim) == 'unbound'
+      changed_when: true
+
+    # Node 0 of the KFD topology is the CPU and has an empty name; a bound
+    # GPU adds a named one.
+    - name: Wait for a GPU in the KFD topology
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          cat /sys/class/kfd/kfd/topology/nodes/*/name | grep -c .
+        executable: /bin/bash
+      register: aic_kfd_gpus
+      changed_when: false
+      until: aic_kfd_gpus.rc == 0
+      retries: 40
+      delay: 3
+
+    - name: Read the GPU ROCm enumerates
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          /opt/rocm/bin/rocminfo | sed -n 's/^ *Name: *\(gfx[0-9a-f]*\) *$/\1/p' | head -n 1
+        executable: /bin/bash
+      register: aic_gpu_arch
+      changed_when: false
+      failed_when: aic_gpu_arch.stdout | trim | length == 0
+
+    - name: Read the RDMA port state
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          ibv_devinfo | grep -c PORT_ACTIVE
+        executable: /bin/bash
+      register: aic_ib_port
+      changed_when: false
+      until: aic_ib_port.rc == 0
+      retries: 60
+      delay: 2
+
+# Each guest pings the next one's NIC, and the last pings the first, so every
+# NIC both sends and receives over the mesh.  rping connects through the RDMA
+# CM, which is also what proves the L2 network between the guests.
+- name: Check the RDMA mesh between the guests
+  hosts: fleet
+  gather_facts: false
+  become: true
+
+  vars:
+    aic_rdma_peer: >-
+      {{ ansible_play_hosts_all[(ansible_play_hosts_all.index(inventory_hostname) + 1)
+                                % (ansible_play_hosts_all | length)] }}
+
+  tasks:
+    - name: Check the RDMA mesh
+      block:
+        - name: Clear any rping server left by an earlier run
+          ansible.builtin.systemd_service:
+            name: aic-rping.service
+            state: stopped
+          failed_when: false
+
+        - name: Start an rping server on this guest's NIC
+          ansible.builtin.command:
+            cmd: >-
+              systemd-run --unit aic-rping --collect
+              rping -s -P -a {{ fleet_guest_ip }}
+          changed_when: true
+
+        - name: Ping the next guest over RDMA
+          ansible.builtin.command:
+            cmd: rping -c -a {{ hostvars[aic_rdma_peer].fleet_guest_ip }} -C 3
+          register: aic_rping
+          changed_when: false
+          until: aic_rping.rc == 0
+          retries: 10
+          delay: 3
+
+      always:
+        - name: Stop the rping server
+          ansible.builtin.systemd_service:
+            name: aic-rping.service
+            state: stopped
+          failed_when: false
+
+    - name: Show what each guest has
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}: GPU {{ aic_gpu_arch.stdout | trim }} (amdgpu),
+          RDMA {{ fleet_guest_ip }} -> {{ aic_rdma_peer }} ok

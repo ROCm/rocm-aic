@@ -4,12 +4,13 @@
   (github.com/sbates130272/qemu-minimal).  `make fleet-up` boots it; see
   docs/MULTI_NODE.md.
 
-  Every guest is identical and stands alone: one emulated gfx1250 (rocjitsu),
-  one NVMe scratch drive for the LMCache L2 tier, and one ernic NIC on its own
-  loopback backend.  There is no RDMA mesh, no Ethernet between guests and no
-  shared storage.  The only traffic that reaches a guest is what a cluster's
-  router node would send it: inference requests and metric scrapes, from this
-  host.
+  Every guest is identical: one emulated gfx1250 (rocjitsu), one NVMe scratch
+  drive for the LMCache L2 tier, and one emulated RDMA NIC (ernic).  The NICs
+  share qemu-tool's TCP mesh and an L2 network of their own, so the guests
+  reach each other over Ethernet and RDMA at 192.168.100.1N.  `make
+  fleet-devices` loads amdgpu on the GPU and checks the RDMA mesh.  The AIC
+  serving stack uses neither yet: it runs the emulated forward pass on CPU,
+  and the nodes share no storage.
 
   Each guest forwards its serving ports from its own qemu container, which
   sits on the stack's `fleet` bridge at <fleet-prefix>.3.N for guest N.  The
@@ -32,13 +33,14 @@
   <backing-ref>docker.io/sbates130272/qemu-tool-rocm-golden:20261202.g87502e6</backing-ref>
 
   <devices>
-    <!-- qemu-tool requires a NIC per guest; loopback keeps it off any mesh. -->
-    <server type="ernic" id="nic0">
-      <backend type="loopback"/>
-    </server>
+    <!-- No <backend>: the NIC joins the generated TCP mesh, which carries
+         RDMA between the guests. -->
+    <server type="ernic" id="nic0"/>
     <server type="rocjitsu" id="gpu0"/>
   </devices>
-  <ernic-tap>false</ernic-tap>
+  <!-- A TAP per NIC on a shared L2 network: Ethernet between the guests,
+       which RDMA connection setup (ARP, RDMA CM) needs. -->
+  <ernic-tap>true</ernic-tap>
 
   <!-- 9 x 4 vCPU / 6 GiB.  Guest RAM is a memfd in the host's /dev/shm,
        which is half of host RAM by default: 9 x 6400m has to fit in it. -->
