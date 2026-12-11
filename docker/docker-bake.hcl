@@ -62,10 +62,9 @@ variable "CUPY_VERSION"      { default = "14.2.0" }
 # UCX is NIXL's transport.  v1.22.0 is the latest stable release; upstream NIXL
 # v1.5.2 CI builds against the pre-release v1.23.x branch.
 variable "UCX_REF"           { default = "v1.22.0" }
-# Unreleased commit on feat/cpu-deload: v1.6.0 stalls its ring poller under
-# --mem-snoop and cannot read the queue rings of a ROCm 10.2 process.  Move to
-# the tag once cut.
-variable "HSA_SNOOP_REF"     { default = "aba6a306" }
+# Not below v1.7.0: earlier releases stall their ring poller under --mem-snoop
+# and cannot read the queue rings of a ROCm 10.2 process.
+variable "HSA_SNOOP_REF"     { default = "v1.10.1" }
 
 # Base images.  ROCM_BASE_IMAGE is the full ROCm toolchain the source builds
 # run on; ROCM_RUNTIME_IMAGE is what the shipped images start from.
@@ -112,6 +111,10 @@ variable "KVBENCH_LMCACHE_VERSION" { default = "0.5.6" }
 # Benchmark client image (no ROCm dependency).  aiperf is pinned to the release
 # benchmarks/agentx/ was run against: its flags and record layout move.
 variable "AIPERF_VERSION"        { default = "0.13.0" }
+# The client the published AgentX results are produced with (InferenceX's
+# infx/bench/agentic/requirements.txt).  It bundles its own aiperf, which alone
+# defines the `agentx` scenario, so it gets its own virtualenv.
+variable "AGENTX_HARNESS_VERSION" { default = "1.0.14" }
 # A commit: agent-kv has no tags.
 variable "AGENT_KV_GIT_URL"      { default = "https://github.com/sbates130272/agent-kv" }
 variable "AGENT_KV_REF"          { default = "19fcc86be6e267839889567ce5d20dd0fed6bbaf" }
@@ -327,10 +330,10 @@ group "emulate-wheels" {
 # The `default` stack with aic-vllm and aic-lmcache assembled from a published
 # wheel set (AIC_WHEELS_SRC) instead of compiled; see `make build-from-wheels`.
 # The images carry the tags `default` gives them, so `make up` runs either.
-# hsa-snoop is not here: it compiles on ROCM_BASE_IMAGE, which nothing else in
-# this group pulls, so `make build-from-wheels` pulls the published image.
+# No wheel holds the sidecars, which build as in `default`.  Nothing in the
+# group pulls ROCM_BASE_IMAGE.
 group "from-wheels" {
-  targets = ["vllm-from-wheels", "lmcache-from-wheels", "nvme-exporter", "rdma-exporter"]
+  targets = ["vllm-from-wheels", "lmcache-from-wheels", "hsa-snoop", "nvme-exporter", "rdma-exporter"]
 }
 
 # ---- Targets -----------------------------------------------------------------
@@ -542,7 +545,6 @@ target "hsa-snoop" {
                       AIC_IMAGE_PREFIX == "" ? ["aic-hsa-snoop:latest"] : [])
   args = {
     ROCM_VERSION       = ROCM_VERSION
-    ROCM_BUILD_IMAGE   = ROCM_BASE_IMAGE
     ROCM_RUNTIME_IMAGE = ROCM_RUNTIME_IMAGE
     BUILD_JOBS         = BUILD_JOBS
     HSA_SNOOP_GIT_URL  = HSA_SNOOP_GIT_URL
@@ -612,6 +614,7 @@ target "client" {
                       AIC_IMAGE_PREFIX == "" ? ["aic-client:latest"] : [])
   args = {
     AIPERF_VERSION   = AIPERF_VERSION
+    AGENTX_HARNESS_VERSION = AGENTX_HARNESS_VERSION
     AGENT_KV_GIT_URL = AGENT_KV_GIT_URL
     AGENT_KV_REF     = AGENT_KV_REF
   }

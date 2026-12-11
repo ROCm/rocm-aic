@@ -150,6 +150,7 @@ lmcache's
 LMCache's
 LocalDiskBackend
 localhost
+lookahead
 lookups
 LRU
 mailcap
@@ -207,6 +208,7 @@ prefetch
 prefill
 Prefill
 prefills
+prepended
 primus
 printf
 prometheus

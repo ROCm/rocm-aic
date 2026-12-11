@@ -132,7 +132,7 @@ keeps equal to bake's.
 | `NIXL_REF` | `v1.5.2` | `docker/docker-bake.hcl` | NIXL ref |
 | `CUPY_VERSION` | `14.2.0` | `docker/docker-bake.hcl` | `cupy-rocm-7-0` release installed into `aic-lmcache` and `aic-vllm` |
 | `UCX_REF` | `v1.22.0` | `docker/docker-bake.hcl` | UCX ref (NIXL's transport) source-built into the base image |
-| `HSA_SNOOP_REF` | `aba6a306` | `docker/docker-bake.hcl` | hsa-snoop ref |
+| `HSA_SNOOP_REF` | `v1.10.1` | `docker/docker-bake.hcl` | hsa-snoop ref |
 | `CLR_REF` | `release/therock-10.2` | `docker/docker-bake.hcl` | `ROCm/rocm-systems` ref the patched `libamdhip64` in the base image is built from; bump it together with `ROCM_VERSION` |
 | `TRITON_REF` | `release/internal/3.8.x` | `docker/docker-bake.hcl` | Triton ref source-built into the base image |
 | `NVME_EXPORTER_VERSION` | `3.0.0` | `docker/docker-bake.hcl` | `nvme_exporter` release packaged into the NVMe exporter image |
@@ -140,6 +140,7 @@ keeps equal to bake's.
 | `KVBENCH_REF` | `177cf4e7c46ece8e03a701f89b60cd3a329f45fd` | `docker/docker-bake.hcl` | KVBench commit |
 | `KVBENCH_LMCACHE_VERSION` | `0.5.6` | `docker/docker-bake.hcl` | LMCache release (from `PyPI`) installed into the KVBench image. Not `LMCACHE_REF`: KVBench pins its own compatible range |
 | `AIPERF_VERSION` | `0.13.0` | `docker/docker-bake.hcl` | `aiperf` release installed into the `aic-client` image, in its own virtualenv; `latest` takes whatever `PyPI` serves on the day of the build |
+| `AGENTX_HARNESS_VERSION` | `1.0.14` | `docker/docker-bake.hcl` | `agentx-harness` release installed into the `aic-client` image, in its own virtualenv, as `agentx`. The client the published AgentX results are produced with; it bundles its own `aiperf`, which alone defines the `agentx` scenario |
 | `AGENT_KV_REF` | `19fcc86be6e267839889567ce5d20dd0fed6bbaf` | `docker/docker-bake.hcl` | agent-kv commit installed into the `aic-client` image. A SHA, because agent-kv has no tags |
 <!-- END generated:pins -->
 
@@ -177,7 +178,6 @@ keeps equal to bake's.
 | `WHEELS_REPO` | `ROCm/rocm-aic` | `mk/local.mk` | GitHub repository `make build-from-wheels` downloads the wheels from |
 | `WHEELS_RELEASE` | `nightly` | `mk/local.mk` | Release tag `make build-from-wheels` downloads the wheels of. Empty skips the download and builds from what `AIC_WHEELS_SRC` holds |
 | `AIC_WHEELS_SRC` | `wheels-release/nightly`; `$(REPO_ROOT)/wheels-release/$(or $(strip $(WHEELS_RELEASE)),local)` (`mk/local.mk`) | `docker/docker-bake.hcl` | Directory `make build-from-wheels` installs the wheels from. When `WHEELS_RELEASE` is set, it downloads into it and deletes wheels the release no longer lists |
-| `AIC_PUBLISHED_PREFIX` | `ghcr.io/rocm/rocm-aic/` | `mk/local.mk` | Registry `make build-from-wheels` pulls `aic-hsa-snoop` from, with the trailing `/` |
 | `BUILDX_PLUGIN_VERSION` | `v0.39.1` | `mk/local.mk` | `docker buildx` plugin version `make ensure-buildx` installs when the plugin is missing |
 | `VLLM_TARGET_DEVICE` | `rocm` | `docker/docker-bake.hcl` | vLLM build target: `rocm` compiles the GPU kernels, `empty` compiles none (the emulation image) |
 | `AIC_UCX_FAST` | (empty) | `docker/docker-bake.hcl` | `1` builds a minimal UCX; `make dist-build-fast` sets it |
@@ -308,15 +308,21 @@ keeps equal to bake's.
 | `LMCACHE_NFS_POOL` | `1024` | `docker/docker-compose.yml` | NIXL pool slots of the NFS adapter |
 | `LMCACHE_NIXL_POSIX_SLOT_SIZE` | `16777216` | `docker/docker-compose.yml` | Size of each POSIX pool file, bytes (16 MiB). L2 capacity is pool x this size; a multiple of 4 KiB |
 | `LMCACHE_NIXL_POSIX_POOL` | `32768` | `docker/docker-compose.yml` | Pool slots of the POSIX backend |
+| `LMCACHE_NIXL_POSIX_DIRECT_IO` | `false` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix`. Buffered I/O (the default) lets the host page cache absorb L2 traffic, which flatters L2 read figures on a node with spare RAM; `true` measures the device |
 | `LMCACHE_NIXL_DYNAMIC_MAX_GB` | `100` | `docker/docker-compose.yml` | NVMe capacity cap in GB for `nixl_posix_dynamic` |
-| `LMCACHE_NIXL_DYNAMIC_DIRECT_IO` | `false` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix_dynamic` |
+| `LMCACHE_NIXL_DYNAMIC_DIRECT_IO` | `false` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix_dynamic`, as `LMCACHE_NIXL_POSIX_DIRECT_IO` is for the static pool |
+| `LMCACHE_L2_EVICTION_WATERMARK` | (unset) | `docker/docker-compose.yml` | Fraction of L2 capacity that triggers eviction, e.g. `0.85`. Unset means no L2 eviction: a full L2 keeps the oldest data and fails every later store. Applies to both NIXL adapters |
+| `LMCACHE_L2_EVICTION_POLICY` | (unset) | `docker/docker-compose.yml` | L2 eviction policy when the watermark is set |
+| `LMCACHE_L2_EVICTION_RATIO` | (unset) | `docker/docker-compose.yml` | Fraction of L2 dropped each time the watermark is crossed |
 | `LMCACHE_MAX_GPU_WORKERS` | `4` | `docker/docker-compose.yml` | `--max-gpu-workers`, the parallel store and retrieve workers. `1` puts every client on one thread and backs stores up under concurrent load; use it only for a single-client run, to save GPU memory |
 | `LMCACHE_WORKER_REAP_TIMEOUT` | `3600` | `docker/docker-compose.yml` | `--worker-reap-timeout-seconds` |
 | `LMCACHE_L2_PREFETCH_MAX_IN_FLIGHT` | `4`; `32` (`.slurm/run-cliff.sbatch`) | `docker/docker-compose.yml` | `--l2-prefetch-max-in-flight`, concurrent L2 load tasks. The cliff job raises it |
 | `LMCACHE_CHUNK_SIZE` | `256` | `docker/docker-compose.yml` | Tokens per KV chunk; the MP server and the coordinator must agree |
 | `LMCACHE_CONFIG_FILE_HOST` | `/dev/null` | `docker/docker-compose.yml` | Host path of an LMCache config file to mount (`local_disk` and advanced tuning) |
 | `LMCACHE_CONFIG_FILE` | (empty) | `docker/docker-compose.yml` | In-container path of that config; set only when one is mounted |
-| `NIXL_TELEMETRY_ENABLE` | `y` (only when unset) | `docker/docker-compose.yml` | NIXL's own Prometheus exporter on `:19090`. Set it empty to disable |
+| `LMCACHE_PLUGIN_PATH` | (empty) | `docker/docker-compose.yml` | In-container directory prepended to `PYTHONPATH` for the lmcache server, so an out-of-image L2 adapter plugin can be imported without rebuilding. Unset means unchanged |
+| `LMCACHE_L2_ADAPTER_JSON` | (empty) | `docker/docker-compose.yml` | Complete `--l2-adapter` spec, used when `AIC_L2_BACKEND=plugin`. Lets an out-of-tree adapter run without a compose change; an `eviction` block belongs at its outermost level |
+| `NIXL_TELEMETRY_ENABLE` | `y` | `docker/docker-compose.yml` | NIXL's own Prometheus exporter on `:19090`. Set it to `n` to disable |
 | `NIXL_TELEMETRY_EXPORTER` | `prometheus` | `docker/docker-compose.yml` | NIXL telemetry exporter type |
 <!-- END generated:lmcache -->
 
@@ -349,6 +355,9 @@ keeps equal to bake's.
 | `VLM_KV_CACHE_METRICS_SAMPLE` | `0.05` | `docker/docker-compose.yml` | Fraction of KV blocks sampled for the residency histograms |
 | `KV_TRANSFER_ARG` | (empty); `--kv-transfer-config '$(_MP_CONNECTOR_JSON)'` (`Makefile`) | `docker/docker-compose.yml` | vLLM `--kv-transfer-config` argument. `make` sets the `LMCacheMPConnector` JSON; empty is a plain vLLM (the cliff `vram` baseline). Single-quote the JSON |
 | `LMCACHE_LAZY_OFFLOAD` | `true` | `Makefile` | `lmcache.mp.lazy_offload` in the connector JSON `make` builds. `false` stores every block as it is computed, which `make agent-kv-nvme-sweep` needs: a `/reset_prefix_cache` drops deferred stores |
+| `LMCACHE_LAZY_OFFLOAD_MAX_DEFERRAL` | `30.0` | `Makefile` | `lmcache.mp.lazy_offload_max_deferral_seconds` in the connector JSON `make` builds: how long a deferred store may wait before it is sent to LMCache regardless of eviction pressure. `0` stores a block only when the GPU is about to evict it, so L1 extends the GPU cache instead of mirroring it |
+| `LMCACHE_LAZY_OFFLOAD_HORIZON_STEPS` | `2.5` | `Makefile` | `lmcache.mp.lazy_offload_horizon_steps` in the connector JSON `make` builds: scheduler steps of lookahead before a block counts as about to be evicted. Raising it starts a deferred store earlier, which matters when the deadline is 0 and every store races the GPU |
+| `LMCACHE_LAZY_OFFLOAD_MAX_DRAIN_PER_STEP` | `64` | `Makefile` | `lmcache.mp.lazy_offload_max_drain_per_step` in the connector JSON `make` builds: cap on the deferred stores one scheduler step may release, which bounds the store work a single step can trigger |
 | `LMCACHE_USE_VMM_API` | `false` | `Makefile` | `lmcache.mp.use_vmm_api` in the connector JSON `make` builds. `true` uses the ROCm VMM fd-export path; requires `patches/vllm/02-vllm-rocm-extensible-kv-fd-exporter.patch` in the build |
 | `VLLM_EXTRA_ARGS` | (empty) | `docker/docker-compose.yml` | Extra `vllm serve` arguments appended verbatim; single-quote embedded JSON |
 | `VLLM_LOGGING_LEVEL` | `INFO`; `WARNING` (`.slurm/run-cliff.sbatch`) | `docker/docker-compose.yml` | vLLM log level |
@@ -400,7 +409,7 @@ See [METRICS_TELEMETRY.md](METRICS_TELEMETRY.md).
 | `AIC_AMDGPU_EXPORTER_IMAGE` | `rocm/device-metrics-exporter:v1.5.2` | `docker/docker-compose.yml` | AMD GPU metrics exporter image |
 | `AIC_NVME_EXPORTER_IMAGE` | `aic-nvme-exporter:local`; `aic-nvme-exporter:latest` (`.slurm/run-build-distribute.sh`) | `docker/docker-compose.yml` | NVMe exporter image. A local bake tags it `:local`; the Slurm build stores it as `:latest` |
 | `AIC_RDMA_EXPORTER_IMAGE` | `aic-rdma-exporter:local`; `aic-rdma-exporter:latest` (`.slurm/run-build-distribute.sh`) | `docker/docker-compose.yml` | RDMA exporter image; tagged like the NVMe one |
-| `AIC_HSA_SNOOP_PID_MODE` | `host` (only when unset); `container:${AIC_STACK}-lmcache` (`monitoring/monitoring-lib.sh`) | `docker/docker-compose.yml` | PID namespace of the hsa-snoop container. Empty means private. Only `host` yields kernel-launch and SDMA metrics, because the kprobe reports host PIDs; SPUR refuses that, so make and the monitoring library default it to `container:<stack>-lmcache` there, which exports queue counts only |
+| `AIC_HSA_SNOOP_PID_MODE` | `host` (only when unset); `container:${AIC_STACK}-lmcache` (`monitoring/monitoring-lib.sh`) | `docker/docker-compose.yml` | PID namespace of the hsa-snoop container. Empty means private. Only `host` yields per-process metrics at all, because the kprobe reports host PIDs and a queue whose pid is invisible is dropped at its first unreadable poll; SPUR refuses that, so make and the monitoring library default it to `container:<stack>-lmcache` there, which exports queue counts only |
 | `NODEX_PID_MODE` | (empty) | `docker/docker-compose.yml` | PID namespace of the node exporter; `host` gives per-process CPU statistics where the site permits it |
 | `AIC_CPU_SMOKE` | `0` | `monitoring/monitoring-lib.sh` | `1` starts the CPU-only exporter subset (the monitoring smoke test on a node with no GPU) |
 | `AIC_MON_SKIP_SERVICES` | (empty) | `monitoring/monitoring-lib.sh` | Space-separated compose services the monitoring library leaves out |
@@ -537,18 +546,19 @@ directly. They also read `AIC_CLIENT_IMAGE` (the image `aiperf` runs from),
 | Variable | Default | Owner | Description |
 | --- | --- | --- | --- |
 | `AGENTX_MODEL` | `${VLLM_MODEL:-}` | `benchmarks/agentx/run_agentx.sh` | Served model name in the requests. Empty takes the model the endpoint reports |
+| `AGENTX_SCENARIO` | `agentx` | `benchmarks/agentx/run_agentx.sh` | Scenario and client `make agentx-run` uses: `agentx` (the `agentx-harness` client, what the published results are measured with) or `inferencex-agentx-mvp` (upstream `aiperf`, a stricter replay whose numbers do not compare with published ones) |
 | `AGENTX_TOKENIZER` | (empty) | `benchmarks/agentx/run_agentx.sh` | Hugging Face tokenizer `aiperf` counts tokens with. Empty means the model |
 | `AGENTX_CONCURRENCY` | `2` | `benchmarks/agentx/run_agentx.sh` | Trajectories replayed at once by `make agentx-run`. Each is one recorded agent session, subagent fan-out included |
 | `AGENTX_CONCURRENCIES` | `1 2 4` | `benchmarks/agentx/overnight_sweep.sh` | Space-separated concurrency levels `make agentx-sweep` runs in turn |
-| `AGENTX_DURATION` | `1800` | `benchmarks/agentx/run_agentx.sh` | Benchmark duration, seconds. Under 900 the scenario's lock is overridden and the run is not a valid AgentX submission |
+| `AGENTX_DURATION` | `3600` | `benchmarks/agentx/run_agentx.sh` | Benchmark duration, seconds. Under 900 the scenario's lock is overridden and the run is not a valid AgentX submission |
 | `AGENTX_MAX_CONTEXT` | (empty) | `benchmarks/agentx/run_agentx.sh` | Traces whose peak prompt plus output exceeds this many tokens are dropped. Empty takes the served model's `max_model_len` |
 | `AGENTX_DATASET` | `semianalysis_cc_traces_weka_062126` | `benchmarks/agentx/run_agentx.sh` | `aiperf` public dataset alias that is replayed when no local corpus is given |
 | `AGENTX_CORPUS` | (empty) | `benchmarks/agentx/run_agentx.sh` | Local `weka-trace` directory to replay instead of `AGENTX_DATASET`. Not a valid AgentX submission |
 | `AGENTX_CORPUS_SCALE` | `8` | `benchmarks/agentx/scaled_corpus.sh` | Divisor of the scaled corpus: every token count of the source traces is divided by it. `make agentx-corpus` generates that corpus. `make agentx-run` leaves it empty, which replays `AGENTX_DATASET` as recorded; when set, it replays the scaled corpus, generating it first if needed. A scaled corpus is an AgentX-shaped workload, not the AgentX benchmark |
 | `AGENTX_CORPUS_DATASET` | `semianalysisai/cc-traces-weka-062126` | `benchmarks/agentx/scaled_corpus.sh` | Hugging Face dataset repo the scaled corpus is derived from |
 | `AGENTX_CORPUS_CACHE` | `${HOME}/.cache/aic-agentx` | `benchmarks/agentx/scaled_corpus.sh` | Directory holding the scaled corpora, one directory per dataset and divisor |
-| `AGENTX_SEED` | `42` | `benchmarks/agentx/run_agentx.sh` | `aiperf` random seed: trajectory order and start offsets |
-| `AGENTX_SLICE_DURATION` | `30` | `benchmarks/agentx/run_agentx.sh` | Width of the time slices in the `aiperf` export, seconds |
+| `AGENTX_SEED` | (empty) | `benchmarks/agentx/run_agentx.sh` | `aiperf` random seed: trajectory order and start offsets |
+| `AGENTX_SLICE_DURATION` | (empty) | `benchmarks/agentx/run_agentx.sh` | Width of the time slices in the `aiperf` export, seconds |
 | `AGENTX_SERVER_METRICS` | (empty) | `benchmarks/agentx/run_agentx.sh` | Space-separated Prometheus `/metrics` URLs `aiperf` records besides the endpoint's own. Empty means the stack's LMCache metrics port on the `aic` bridge, or nothing when `BENCH_ENDPOINT` is set; `none` disables it |
 | `AGENTX_EXTRA_ARGS` | (empty) | `benchmarks/agentx/run_agentx.sh` | Space-separated arguments appended to `aiperf profile` |
 | `AGENTX_ARGS` | (empty) | `mk/bench.mk` | Options `make agentx-run` and `make agentx-sweep` pass to `benchmarks/agentx/run_agentx.sh`, e.g. `--dry-run` |
