@@ -47,8 +47,10 @@ concurrency:
 jobs:
   accuracy-test:
     if: >
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
+      github.repository == 'ROCm/rocm-aic' && (
+        github.event_name == 'workflow_dispatch' ||
+        github.event.workflow_run.conclusion == 'success'
+      )
     runs-on: [self-hosted, rocm-aic-cicd]
     # Both arms over the full 1319-item split: 58 min measured (SPUR job 6235)
     # plus ~7 min now that the restart phase is full-split too, so ~65 min.

@@ -36,6 +36,7 @@ permissions:
 jobs:
   cliff:
     if: >
+      github.repository == 'ROCm/rocm-aic' &&
       github.event.workflow_run.event == 'workflow_run' &&
       contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)
     runs-on: [self-hosted, rocm-aic-cicd]

@@ -34,6 +34,7 @@ permissions:
 
 jobs:
   emulate-test:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Build and serve-test the emulation image
     runs-on: ubuntu-24.04
     timeout-minutes: 90

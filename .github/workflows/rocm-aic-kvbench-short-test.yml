@@ -26,6 +26,7 @@ permissions:
 
 jobs:
   kvbench-arm-smoke:
+    if: github.repository == 'ROCm/rocm-aic'
     name: KVBench cliff arm smoke
     runs-on: ubuntu-24.04
     timeout-minutes: 15
