@@ -1,6 +1,6 @@
 # AIC Prometheus Metrics Reference
 
-**Generated:** 2026-11-22 09:18 UTC · **Total metrics:** 545 · **SHA:** `d297737`
+**Generated:** 2026-12-12 09:27 UTC · **Total metrics:** 545 · **SHA:** `1a745cd`
 
 ## Component Versions
 
@@ -12,7 +12,7 @@
 | llm-emu | `b71c602` |
 | aiter | `v0.1.29.post1` |
 | flash-attention | `0e60e394` |
-| lmcache | `v0.5.8rc1` |
+| lmcache | `v0.5.8` |
 | nixl | `v1.5.2` |
 | hipfile | `rocm-10.2.0` |
 
@@ -20,15 +20,15 @@
 
 | Container | Image | Status |
 |-----------|-------|--------|
-| `aic-amdgpu-exporter` | `rocm/device-metrics-exporter:v1.5.2` | Up About a minute |
-| `aic-vllm-gpu0` | `aic-vllm:0.1.0-rocm10.2.0-pytorch2.15-vllm0.34.0-aiter0.1.29.post1-fa0e60e394-lmcache0.5.8rc1-nixl1.5.2` | Up About a minute (healthy) |
-| `aic-lmcache` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.15-vllm0.34.0-aiter0.1.29.post1-fa0e60e394-lmcache0.5.8rc1-nixl1.5.2` | Up About a minute (healthy) |
-| `aic-alloy` | `grafana/alloy:v1.8.3` | Up About a minute |
-| `aic-lmcache-coordinator` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.15-vllm0.34.0-aiter0.1.29.post1-fa0e60e394-lmcache0.5.8rc1-nixl1.5.2` | Up About a minute (healthy) |
-| `aic-prometheus` | `prom/prometheus:v3.14.0` | Up About a minute |
-| `aic-loki` | `grafana/loki:3.5.0` | Up About a minute |
-| `aic-grafana` | `grafana/grafana:13.2.2` | Up About a minute |
-| `aic-client` | `python:3.12` | Up About a minute |
+| `aic-416503-amdgpu-exporter` | `rocm/device-metrics-exporter:v1.5.2` | Up About a minute |
+| `aic-416503-vllm-gpu0` | `aic-vllm:0.1.0-rocm10.2.0-pytorch2.15-vllm0.34.0-aiter0.1.29.post1-fa0e60e394-lmcache0.5.8-nixl1.5.2` | Up About a minute (healthy) |
+| `aic-416503-lmcache` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.15-vllm0.34.0-aiter0.1.29.post1-fa0e60e394-lmcache0.5.8-nixl1.5.2` | Up About a minute (healthy) |
+| `aic-416503-alloy` | `grafana/alloy:v1.8.3` | Up About a minute |
+| `aic-416503-lmcache-coordinator` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.15-vllm0.34.0-aiter0.1.29.post1-fa0e60e394-lmcache0.5.8-nixl1.5.2` | Up About a minute (healthy) |
+| `aic-416503-prometheus` | `prom/prometheus:v3.14.0` | Up About a minute |
+| `aic-416503-client` | `aic-client:0.1.0` | Up About a minute |
+| `aic-416503-loki` | `grafana/loki:3.5.0` | Up About a minute |
+| `aic-416503-grafana` | `grafana/grafana:13.2.2` | Up About a minute |
 
 ## Metrics Sources
 
