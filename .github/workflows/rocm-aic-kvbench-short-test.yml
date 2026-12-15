@@ -64,10 +64,11 @@ jobs:
 
           python - <<'PY'
           import csv
+          import os
           from pathlib import Path
 
           results = sorted(
-              Path("/home/runner/work/rocm-aic/rocm-aic/logs/manual/results").glob("cliff-kvbench-*.csv"),
+              Path(os.environ["GITHUB_WORKSPACE"], "logs/manual/results").glob("cliff-kvbench-*.csv"),
               key=lambda path: path.stat().st_mtime,
           )
           assert results, "no KVBench cliff CSV produced"
@@ -88,8 +89,8 @@ jobs:
         # aic-endpoints.sh supplies the AIC_STACK make generated for this checkout.
         run: |
           # shellcheck source=scripts/aic-endpoints.sh
-          source /home/runner/work/rocm-aic/rocm-aic/scripts/aic-endpoints.sh
-          docker compose -f /home/runner/work/rocm-aic/rocm-aic/docker/docker-compose.yml --profile kvbench logs --no-color kvbench client
+          source "${GITHUB_WORKSPACE}/scripts/aic-endpoints.sh"
+          docker compose -f "${GITHUB_WORKSPACE}/docker/docker-compose.yml" --profile kvbench logs --no-color kvbench client
 
       - name: Tear down KVBench compose profile
         if: always()
