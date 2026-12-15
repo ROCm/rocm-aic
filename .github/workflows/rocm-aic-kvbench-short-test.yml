@@ -27,10 +27,26 @@ permissions:
 jobs:
   kvbench-arm-smoke:
     name: KVBench cliff arm smoke
-    runs-on: ubuntu-24.04
+    runs-on: az-linux-scale-rocm-medium-prod
     timeout-minutes: 15
 
     steps:
+      # Probe only: no -e, so every line reports even if an earlier one fails.
+      - name: Describe the runner
+        shell: bash {0}
+        run: |
+          echo "runner=${RUNNER_NAME} workspace=${GITHUB_WORKSPACE}"
+          id
+          grep PRETTY_NAME /etc/os-release
+          echo "nproc=$(nproc)"
+          free -h
+          df -h "${GITHUB_WORKSPACE}" /tmp
+          if sudo -n true; then echo "passwordless sudo: yes"; else echo "passwordless sudo: no"; fi
+          docker version --format 'docker client={{.Client.Version}} server={{.Server.Version}}' || echo "docker: unavailable (rc=$?)"
+          docker info --format 'driver={{.Driver}} root={{.DockerRootDir}} cpus={{.NCPU}} mem={{.MemTotal}}' || echo "docker info failed (rc=$?)"
+          docker compose version || echo "docker compose: unavailable (rc=$?)"
+          docker buildx version || echo "docker buildx: unavailable (rc=$?)"
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
