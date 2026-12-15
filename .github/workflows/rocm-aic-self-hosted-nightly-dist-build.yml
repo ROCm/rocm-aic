@@ -8,6 +8,7 @@ on:
 
 jobs:
   dist-build:
+    if: github.repository == 'ROCm/rocm-aic'
     runs-on: [self-hosted, rocm-aic-cicd]
     timeout-minutes: 180
     permissions:

@@ -41,6 +41,7 @@ env:
 
 jobs:
   build:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Build image (BuildKit GHA layer cache)
     runs-on: ubuntu-24.04
     timeout-minutes: 360

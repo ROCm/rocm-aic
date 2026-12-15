@@ -27,6 +27,7 @@ permissions:
 
 jobs:
   export:
+    if: github.repository == 'ROCm/rocm-aic'
     name: make export (build + validate tarball)
     runs-on: ubuntu-24.04
 
