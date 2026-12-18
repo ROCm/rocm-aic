@@ -3,7 +3,7 @@
 [![MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/ROCm/rocm-aic/blob/main/LICENSE.md)
 [![Platform](https://img.shields.io/badge/Platform-Linux-lightgrey.svg)](README.md)
 [![ROCm](https://img.shields.io/badge/ROCm-10.2-green.svg)](https://rocm.docs.amd.com/en/docs-10.2.0/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.15-blue.svg)](https://github.com/ROCm/pytorch/tree/abecaa87238d2d43d2641a22d89a51de185779b2)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.16-blue.svg)](https://github.com/ROCm/pytorch/tree/28af14b6966ded1995d135b28849afbcf10c293f)
 [![AITER](https://img.shields.io/badge/AITER-v0.1.32-blue.svg)](https://github.com/ROCm/aiter/tree/v0.1.32)
 [![vLLM](https://img.shields.io/badge/vLLM-v0.35.0-blue.svg)](https://github.com/vllm-project/vllm/tree/v0.35.0)
 [![LMCache](https://img.shields.io/badge/LMCache-v0.5.9-blue.svg)](https://github.com/LMCache/LMCache/tree/v0.5.9)
@@ -49,7 +49,7 @@ under workloads that reflect real-world use.
 | Component | Source | Ref |
 | --- | --- | --- |
 | Base OS | `rocm/dev-ubuntu-26.04:10.2.0-full` | Ubuntu 26.04, ROCm 10.2, Python 3.14 |
-| PyTorch | `ROCm/pytorch` (source build) | `2.15 (abecaa8)` |
+| PyTorch | `ROCm/pytorch` (source build) | `2.16 (28af14b)` |
 | Triton | `ROCm/triton` (source build) | `release/internal/3.8.x` (branch head; vLLM v0.35.0 pins 669b31ac on it) |
 | vLLM | `github.com/vllm-project/vllm` (source build) | `v0.35.0` + 2 AMD patches |
 | AITER | `ROCm/aiter` (source build) | `v0.1.32` |

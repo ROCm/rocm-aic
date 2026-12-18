@@ -42,13 +42,16 @@
 variable "AIC_VERSION"   { default = "0.1.0" }
 
 variable "ROCM_VERSION"      { default = "10.2.0" }
-# ROCm/pytorch publishes no tag for the 2.15 series, so a SHA is the only
-# reproducible ref.  abecaa8 is the head of release/2.15 as of 2026-11-17.
-variable "PYTORCH_REF"       { default = "abecaa87238d2d43d2641a22d89a51de185779b2" }
+# ROCm/pytorch publishes no tag for the 2.16 series, so a SHA is the only
+# reproducible ref.  28af14b is the head of release/2.16 as of 2026-12-17, a
+# branch still in bring-up.  vLLM v0.35.0 pins torch 2.14.0 and is built
+# against this one regardless.  To go back a series, release/2.15 was at
+# 167627b6f80ff431cba57d01404503fd6231d160 on the same day (PYTORCH_SERIES 2.15).
+variable "PYTORCH_REF"       { default = "28af14b6966ded1995d135b28849afbcf10c293f" }
 # Display only: the torch series in the image tag, README and release notes (a
 # bare SHA says nothing about which torch this is), and the CPU torch the
 # emulate builds install.  Bump alongside PYTORCH_REF.
-variable "PYTORCH_SERIES"    { default = "2.15" }
+variable "PYTORCH_SERIES"    { default = "2.16" }
 variable "TORCHVISION_REF"   { default = "v0.29.2" }
 variable "VLLM_REF"          { default = "v0.35.0" }
 variable "VLLM_TARGET_DEVICE" { default = "rocm" }

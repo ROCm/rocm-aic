@@ -6,18 +6,17 @@ Sets RPATH to ROCm library directories
 
 Rebased onto ROCm/pytorch release/2.15, where the script moved to
 .ci/wheel/linux/ and rejects any ROCM_HOME that is not a TheRock SDK layout.
+
+The PATCHELF hunk carries no context: release/2.16 adds a line directly
+below it, and this way one patch applies to both branches.  Line numbers
+are release/2.15's; on release/2.16 patch(1) finds both hunks by offset
+(at 40 and 349).  git apply would need --unidiff-zero for the first.
 ---
 --- a/.ci/wheel/linux/repair_wheel.py
 +++ b/.ci/wheel/linux/repair_wheel.py
-@@ -30,7 +30,7 @@
- from build_env_setup import PLATFORM_TAGS
-
-
+@@ -33 +33 @@
 -PATCHELF = "/usr/local/bin/patchelf"
 +PATCHELF = "/usr/bin/patchelf"
-
-
- def wheel_platform_tags(wheel_name: str) -> list[str]:
 @@ -250,10 +250,18 @@
          # A classic install has no _rocm_sdk_* siblings, so SDK RPATHs
          # would not resolve. CI images always use the TheRock layout.

@@ -121,8 +121,8 @@ keeps equal to bake's.
 <!-- BEGIN generated:pins -->
 | Variable | Default | Owner | Description |
 | --- | --- | --- | --- |
-| `PYTORCH_REF` | `abecaa87238d2d43d2641a22d89a51de185779b2` | `docker/docker-bake.hcl` | `ROCm/pytorch` commit built from source. A SHA, because the 2.15 series has no tag |
-| `PYTORCH_SERIES` | `2.15` | `docker/docker-bake.hcl` | Display only: the torch series in the image tag, README and release notes, and the CPU torch the emulate builds install. Bump with `PYTORCH_REF` |
+| `PYTORCH_REF` | `28af14b6966ded1995d135b28849afbcf10c293f` | `docker/docker-bake.hcl` | `ROCm/pytorch` commit built from source. A SHA, because `ROCm/pytorch` tags no release of the series |
+| `PYTORCH_SERIES` | `2.16` | `docker/docker-bake.hcl` | Display only: the torch series in the image tag, README and release notes, and the CPU torch the emulate builds install. Bump with `PYTORCH_REF` |
 | `TORCHVISION_REF` | `v0.29.2` | `docker/docker-bake.hcl` | Ref of torchvision built against that PyTorch |
 | `VLLM_REF` | `v0.35.0` | `docker/docker-bake.hcl` | vLLM ref |
 | `LLM_EMU_REF` | `b71c602` | `docker/docker-bake.hcl` | llm-emu ref (the emulation plugin) |

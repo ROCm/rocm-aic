@@ -42,7 +42,7 @@ ROCM_APT_REPO_URL: apt repository of the ROCm runtime packages, for a build from
 ROCM_APT_KEYRING_URL: Signing key of that repository, for a build from published wheels
 
 [pins]
-PYTORCH_REF: `ROCm/pytorch` commit built from source. A SHA, because the 2.15 series has no tag
+PYTORCH_REF: `ROCm/pytorch` commit built from source. A SHA, because `ROCm/pytorch` tags no release of the series
 PYTORCH_SERIES: Display only: the torch series in the image tag, README and release notes, and the CPU torch the emulate builds install. Bump with `PYTORCH_REF`
 TORCHVISION_REF: Ref of torchvision built against that PyTorch
 VLLM_REF: vLLM ref

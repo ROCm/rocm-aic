@@ -347,8 +347,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 # =============================================================================
 # torchvision source build — must compile against our source-built PyTorch.
-# pytorch/vision has no v0.30 tag yet (the series that pairs with torch 2.15),
-# so TORCHVISION_REF is the newest release tag.
+# pytorch/vision has no tag yet for the series that pairs with torch 2.15 or
+# 2.16, so TORCHVISION_REF is the newest release tag.
 # =============================================================================
 FROM build_pytorch AS build_torchvision
 
