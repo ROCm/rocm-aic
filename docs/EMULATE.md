@@ -469,7 +469,7 @@ so the full pool is resident in `lmcache-emulator`'s `/dev/shm` from startup
 emulated admission cliff, which is usually what you want to control anyway.
 `make emulate-mp-test` defaults to 8 GiB (`AIC_EMULATE_MP_KV_BYTES`).
 
-`AIC_L2_BACKEND` defaults to **`nixl_posix`** for this profile. The usual AIS
+`AIC_L2_BACKEND` defaults to **`nixl_posix`** for this profile. The AIS
 NVMe adapter is hipFile P2PDMA and cannot initialise without `/dev/kfd`, but
 NIXL's POSIX plugin uses a CPU staging buffer and needs no GPUDirect — so NIXL
 itself stays in the path, and with it the telemetry exporter on `:19090`.

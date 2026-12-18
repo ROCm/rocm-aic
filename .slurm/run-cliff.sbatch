@@ -20,7 +20,7 @@
 # MI300X + local-NVMe node, sweeping all three arms sequentially:
 #
 #   1. vram_only        plain vLLM, VRAM prefix cache only (the "cliff" baseline)
-#   2. kvd_v2 (nvme)    LMCache MP: DRAM L1 + NIXL AIS -> local NVMe L2a (+POSIX L2b)
+#   2. kvd_v2 (nvme)    LMCache MP: DRAM L1 + NIXL POSIX -> local NVMe L2
 #   3. kvd_v2 (gds)     LMCache MP: hipFile GDS NVMe slab as L1
 #
 # ALL arms drive the SAME docker/docker-compose.yml (docker compose v2, installed
@@ -200,10 +200,13 @@ LMCACHE_MAX_LOCAL_CPU_SIZE="${LMCACHE_MAX_LOCAL_CPU_SIZE:-40}"
 # DRAM L1 / NIXL staging pressure at high concurrency) instead of erroring.
 # Empty -> omit the field entirely (vLLM's own default applies).
 AIC_KV_LOAD_FAILURE_POLICY="${AIC_KV_LOAD_FAILURE_POLICY:-}"
-# nvme-arm L2 backend selector: 'nixl' (default) -> NIXL AIS.  'local_disk' -> LMCache's NATIVE POSIX LocalDiskBackend
+# nvme-arm L2 backend selector: 'nixl_posix' (default) -> NIXL's POSIX plugin on a
+# static pool, what `make` passes on SPUR.  'nixl' -> NIXL AIS (+ POSIX L2b), which
+# does not start on ROCm 10.2: LMCache registers host memory and hipFile takes
+# GPU memory only.  'local_disk' -> LMCache's NATIVE POSIX LocalDiskBackend
 # (one .pt file per chunk, no NIXL) -- a real indexed persistent tier that coexists
 # with the DRAM L1.  Lets us A/B native-POSIX-disk vs NIXL for the L2.
-AIC_L2_BACKEND="${AIC_L2_BACKEND:-nixl}"
+AIC_L2_BACKEND="${AIC_L2_BACKEND:-nixl_posix}"
 # When AIC_L2_BACKEND=nixl(_posix): which NIXL plugin.  AIS = hipFile.
 # POSIX = NIXL's FIRST-CLASS POSIX plugin.  AIC_L2_BACKEND=nixl_posix forces
 # POSIX below.
@@ -917,7 +920,8 @@ run_arm_vram() {
 
 # =============================================================================
 # Arm B — kvd_v2 : LMCache MP mode (standalone lmcache server + LMCacheMPConnector)
-#   mode "nvme" -> DRAM L1 + NIXL AIS NVMe L2 (hipFile P2PDMA) [+ POSIX L2b].
+#   mode "nvme" -> DRAM L1 + NIXL POSIX NVMe L2 (AIC_L2_BACKEND=nixl: AIS NVMe
+#                  L2, hipFile P2PDMA, + POSIX L2b).
 #                  AIC_L2_BACKEND=local_disk swaps the L2 for LMCache's native
 #                  LocalDiskBackend (POSIX .pt-per-chunk) via a mounted config.
 #   mode "gds"  -> hipFile GDS NVMe slab as L1 (GDS_MODE=1).

@@ -300,7 +300,7 @@ keeps equal to bake's.
 | --- | --- | --- | --- |
 | `LMCACHE_PORT` | `6555` | `docker/docker-compose.yml` | ZMQ listen port of the LMCache MP server |
 | `LMCACHE_L1_SIZE_GB` | `20` | `docker/docker-compose.yml` | L1 cap in GiB: DRAM in the standard mode, slab size in GDS mode |
-| `AIC_L2_BACKEND` | `nixl`; `nixl_posix` (`lmcache-emulator`); `nixl_posix` (`Makefile`, SPUR) | `docker/docker-compose.yml` | L2 backend: `nixl` (AIS NVMe plus POSIX NFS), `nixl_posix`, `nixl_posix_dynamic`, `local_disk` (LMCache's own disk backend through a mounted config) or `none`. `nixl_posix` is the SPUR and emulation default |
+| `AIC_L2_BACKEND` | `nixl_posix_dynamic`; `nixl_posix` (`lmcache-emulator`); `nixl_posix` (`Makefile`, SPUR) | `docker/docker-compose.yml` | L2 backend: `nixl_posix_dynamic` (NIXL POSIX, one file per KV chunk, kept across restarts), `nixl_posix` (NIXL POSIX on a fixed pool of files), `nixl` (AIS NVMe plus POSIX NFS; does not start on ROCm 10.2, where hipFile takes GPU memory only), `local_disk` (LMCache's own disk backend through a mounted config) or `none`. `nixl_posix` is the SPUR and emulation default |
 | `AIC_NIXL_BACKEND` | `AIS` | `docker/docker-compose.yml` | NIXL plugin of the `nixl` backend: `AIS` (hipFile, P2PDMA) or `POSIX` |
 | `AIC_NIXL_USE_DIRECT_IO` | `true` | `docker/docker-compose.yml` | `O_DIRECT` for the AIS NVMe pool. The POSIX plugin always uses buffered I/O |
 | `LMCACHE_NVME_POOL` | `4096` | `docker/docker-compose.yml` | NIXL pool slots of the NVMe adapter |
