@@ -41,14 +41,17 @@ command, e.g. `make up AIC_STACK=aic-mine` and later `make down
 AIC_STACK=aic-mine`; `make up` refuses a name another checkout's stack is
 already using.
 
-The default NVMe tier uses
+The default NVMe tier asks NIXL for
 [AMD Infinity Storage (AIS)](https://rocm.blogs.amd.com/ecosystems-and-partners/rocm-10.1-blog/README.html),
 peer-to-peer DMA between NVMe and the GPU through the
-[hipFile](https://rocm.docs.amd.com/projects/hipFile/en/latest/) library. If
-LMCache exits at startup with a `hipFileBufRegister` error, your host does not
-support it; add `AIC_L2_BACKEND=nixl_posix` to use ordinary file I/O instead.
+[hipFile](https://rocm.docs.amd.com/projects/hipFile/en/latest/) library. With
+ROCm 10.2 that tier does not start: hipFile takes GPU memory only, and LMCache
+hands NIXL the host-memory buffer of its first tier, so LMCache exits at
+startup with `no available backends for mem type 'DRAM_SEG'`. Add
+`AIC_L2_BACKEND=nixl_posix` to use ordinary file I/O for that tier instead.
 
-To use an AIS NVMe slab as the first tier instead:
+With an AIS NVMe slab as the first tier there is no host-memory tier in
+between, and that does start:
 
 ```bash
 make up-gds-l1 HF_TOKEN=hf_... GDS_SLAB_DATA=/mnt/lmcache-nvme VLLM_MODEL=Qwen/Qwen2.5-7B-Instruct
