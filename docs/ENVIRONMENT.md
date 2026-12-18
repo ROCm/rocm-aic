@@ -128,7 +128,7 @@ keeps equal to bake's.
 | `LLM_EMU_REF` | `b71c602` | `docker/docker-bake.hcl` | llm-emu ref (the emulation plugin) |
 | `AITER_REF` | `v0.1.29.post1` | `docker/docker-bake.hcl` | ROCm AITER ref installed into every image; override only together with a validated `FLASH_ATTN_REF` |
 | `FLASH_ATTN_REF` | `0e60e394` | `docker/docker-bake.hcl` | FlashAttention ref, built for the CDNA (`gfx9*`) arches only |
-| `LMCACHE_REF` | `v0.5.8` | `docker/docker-bake.hcl` | LMCache ref |
+| `LMCACHE_REF` | `v0.5.9` | `docker/docker-bake.hcl` | LMCache ref |
 | `NIXL_REF` | `v1.6.0` | `docker/docker-bake.hcl` | NIXL ref |
 | `CUPY_VERSION` | `14.2.0` | `docker/docker-bake.hcl` | `cupy-rocm-7-0` release installed into `aic-lmcache` and `aic-vllm` |
 | `UCX_REF` | `v1.23.0` | `docker/docker-bake.hcl` | UCX ref (NIXL's transport) source-built into the base image |

@@ -290,6 +290,7 @@ if [[ "${SKIP_MP_TEST:-0}" != "1" && -n "${VLLM_MODEL:-}" ]]; then
     # Start lmcache server in background.
     lmcache server \
         --no-separate-object-groups \
+        --transport zmq \
         --host 0.0.0.0 \
         --port "${LMCACHE_PORT}" \
         --http-port 8080 \
@@ -785,6 +786,7 @@ PYEOF
         # LMCACHE_CONFIG_FILE is for the vLLM connector client side, not the server.
         lmcache server \
             --no-separate-object-groups \
+            --transport zmq \
             --host 0.0.0.0 --port "${T_LMC_PORT}" --http-port 8082 --prometheus-port 9093 \
             --l1-size-gb 128 --eviction-policy LRU --max-gpu-workers 1 \
             --worker-reap-timeout-seconds 30 \

@@ -101,6 +101,7 @@ docker run -d --name "${LMCACHE_C}" \
     --entrypoint /bin/bash \
     "${AIC_IMAGE}" \
     -c "exec lmcache server \
+        --transport zmq \
         --host 0.0.0.0 \
         --port ${LMCACHE_PORT} \
         --l1-size-gb 1 \

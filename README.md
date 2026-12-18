@@ -6,7 +6,7 @@
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.15-blue.svg)](https://github.com/ROCm/pytorch/tree/abecaa87238d2d43d2641a22d89a51de185779b2)
 [![AITER](https://img.shields.io/badge/AITER-v0.1.29.post1-blue.svg)](https://github.com/ROCm/aiter/tree/v0.1.29.post1)
 [![vLLM](https://img.shields.io/badge/vLLM-v0.34.0-blue.svg)](https://github.com/vllm-project/vllm/tree/v0.34.0)
-[![LMCache](https://img.shields.io/badge/LMCache-v0.5.8-blue.svg)](https://github.com/LMCache/LMCache/tree/v0.5.8)
+[![LMCache](https://img.shields.io/badge/LMCache-v0.5.9-blue.svg)](https://github.com/LMCache/LMCache/tree/v0.5.9)
 [![NIXL](https://img.shields.io/badge/NIXL-v1.6.0-blue.svg)](https://github.com/ai-dynamo/nixl/tree/v1.6.0)
 [![HSA-Snoop](https://img.shields.io/badge/HSA--Snoop-v1.10.1-blue.svg)](https://github.com/sbates130272/hsa-snoop/tree/v1.10.1)
 [![Rocjitsu](https://img.shields.io/badge/Rocjitsu-98f6a72-blue.svg)](https://github.com/ROCm/rocm-systems/commit/98f6a72dcc49a5f809593deacbe5c9df89cde3b3)
@@ -54,17 +54,17 @@ under workloads that reflect real-world use.
 | vLLM | `github.com/vllm-project/vllm` (source build) | `v0.34.0` + 3 AMD patches |
 | AITER | `ROCm/aiter` (source build) | `v0.1.29.post1` |
 | FlashAttention | `Dao-AILab/flash-attention` (source build) | `0e60e394` |
-| LMCache | `LMCache/LMCache` (upstream) | `v0.5.8` + 6 AMD patches |
+| LMCache | `LMCache/LMCache` (upstream) | `v0.5.9` + 6 AMD patches |
 | NIXL | `ai-dynamo/nixl` (upstream) | `v1.6.0` + `nixl-rocm-ais-mt.patch` |
 | HSA Snoop | `sbates130272/hsa-snoop` (source build) | `v1.10.1` |
 
 `aic-vllm` runs OpenTelemetry 1.40.0, below the 1.45.1 that vLLM v0.34.0
-declares: LMCache v0.5.8 caps it there, and the vLLM process loads the
+declares: LMCache v0.5.9 caps it there, and the vLLM process loads the
 LMCache client. The image build checks that vLLM's tracing exporters still
 import; `pip check` in the image reports the conflict.
 
 The vLLM `--kv-transfer-config` must carry `"lmcache.mp.use_vmm_api": false`
-(the `Makefile` JSON does). Without it LMCache v0.5.8 asks vLLM for
+(the `Makefile` JSON does). Without it LMCache v0.5.9 asks vLLM for
 fd-exported KV memory, which vLLM v0.34.0 refuses on ROCm at startup.
 
 ## Pip Nightly Wheels

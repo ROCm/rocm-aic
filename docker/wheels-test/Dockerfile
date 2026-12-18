@@ -123,7 +123,7 @@ RUN --mount=type=bind,from=wheels,target=/w \
 # Two installs, in docker/vllm/Dockerfile's order (its `vllm` stage, then its
 # `runtime` stage) and with its uninstalls after each.  One resolve of both
 # wheels is impossible: vLLM v0.34.0 requires opentelemetry-api >= 1.45.1 and
-# LMCache v0.5.8 caps it at 1.40.0.  Installed second, lmcache takes
+# LMCache v0.5.9 caps it at 1.40.0.  Installed second, lmcache takes
 # opentelemetry down to what it allows, which vLLM's tracing still imports.
 # Workaround: return to one install when LMCache's cap reaches vLLM's floor.
 #
