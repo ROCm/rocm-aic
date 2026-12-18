@@ -168,4 +168,4 @@ index 04a29468..502a908d 100644
  
  def test_nixl_store_adapter_requires_l1_memory_desc():
      config = NixlStoreL2AdapterConfig(
-         backend="AIS_MT",
+         backend="AIS",

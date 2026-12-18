@@ -1,5 +1,5 @@
 # vLLM: ROCm platform detection falls back to torch.version.hip
-# (applies to v0.34.0; upstream's own torch.version.hip fallback there is
+# (applies to v0.35.0; upstream's own torch.version.hip fallback there is
 # gated on in_wsl(), so it does not cover this case)
 #
 # amdsmi_get_processor_handles() returns 0 devices when torch has already

@@ -1,4 +1,4 @@
-# Wire the LLM-Emu emulator (github.com/AKafakA/llm-emu) into vLLM v0.34.0.
+# Wire the LLM-Emu emulator (github.com/AKafakA/llm-emu) into vLLM v0.35.0.
 #
 # Two independent, env-gated features -- both no-ops when their env var is
 # unset, so a normal GPU serve is bit-identical to stock vLLM:
@@ -33,6 +33,15 @@
 # _process_engine_step(), and replaced the `is_ec_consumer` test in
 # step_with_batch_queue() with `not self.is_mm_encoder_only`.
 #
+# Rebased onto v0.35.0, which moved that wait loop into
+# _handle_inputs_while_waiting() (plain Futures still fall through), replaced
+# the capture_iteration_details context manager in both step paths with
+# _untimed_iteration_details() after the wait, and counts num_executed_steps
+# for prefill_schedule_interval.  step_with_batch_queue() counts a step there
+# only when it scheduled tokens, as step() does: in emulation `model_executed`
+# is also True for a zero-token step the hook claims.  A no-op in real serving,
+# where `model_executed` already implies scheduled tokens.
+#
 # The empty-batch guards delegate to EngineCore._emulator_produced_nothing()
 # rather than testing total_num_scheduled_tokens directly, and
 # step_with_batch_queue() decides `model_executed` from the hook.
@@ -66,13 +75,13 @@
 # try/TypeError so an older vllm_emulator build still works.
 #
 diff --git a/vllm/v1/engine/core.py b/vllm/v1/engine/core.py
-index 0d68457f..0b499ff5 100644
+index 01348c27..c87a1526 100644
 --- a/vllm/v1/engine/core.py
 +++ b/vllm/v1/engine/core.py
-@@ -258,6 +258,58 @@ class EngineCore:
-
+@@ -282,6 +282,58 @@ class EngineCore:
+ 
          self.aborts_queue = queue.Queue[list[str]]()
-
+ 
 +        # --- LLM-Emu emulation hooks (opt-in via env, inert otherwise) ------
 +        # VLLM_EMULATOR_ENABLE_ORACLE=1 makes the executor short-circuit the
 +        # forward pass with a timer-resolved fake output (see
@@ -126,12 +135,12 @@ index 0d68457f..0b499ff5 100644
 +                )
 +
          self._idle_state_callbacks: list[Callable] = []
-
+ 
          # Mark the startup heap as static so that it's ignored by GC.
-@@ -710,6 +762,36 @@ class EngineCore:
-         Overridden by the DP engine core; never throttles otherwise."""
-         return False
-
+@@ -707,6 +759,36 @@ class EngineCore:
+         interval = self.prefill_schedule_interval
+         return interval > 1 and self.num_executed_steps % interval != 0
+ 
 +    def _emulator_has_pending_output(self) -> bool:
 +        """Whether the LLM-Emu hook parked an output for the current step.
 +
@@ -164,18 +173,18 @@ index 0d68457f..0b499ff5 100644
 +
      def step(self) -> tuple[dict[int, EngineCoreOutputs], bool]:
          """Schedule, execute, and make output.
-
-@@ -721,6 +803,8 @@ class EngineCore:
+ 
+@@ -718,6 +800,8 @@ class EngineCore:
          if not self.scheduler.has_requests():
              return {}, False
          scheduler_output = self.scheduler.schedule(self._should_throttle_prefills())
 +        # Batch context for the step-cycle tracer (emulator profile capture).
 +        self._last_scheduler_output = scheduler_output
+         if scheduler_output.total_num_scheduled_tokens > 0:
+             self.num_executed_steps += 1
          future = self.model_executor.execute_model(scheduler_output, non_block=True)
-         grammar_output = self.scheduler.get_grammar_bitmask(scheduler_output)
-         with (
-@@ -729,7 +813,12 @@ class EngineCore:
-         ):
+@@ -725,7 +809,12 @@ class EngineCore:
+         with self.log_error_detail(scheduler_output):
              model_output = self._wait_for_output(future)
              if model_output is None:
 +                if self._emulator_produced_nothing(scheduler_output):
@@ -184,12 +193,12 @@ index 0d68457f..0b499ff5 100644
                  model_output = self.model_executor.sample_tokens(grammar_output)
 +                if self._emulator_enabled and model_output is None:
 +                    return {}, False
-
+         iteration_details = self._untimed_iteration_details(scheduler_output)
+ 
          # Before processing the model output, process any aborts that happened
-         # during the model execution.
-@@ -783,11 +872,38 @@ class EngineCore:
-         deferred_scheduler_output = None
-         if self.scheduler.has_requests():
+@@ -797,13 +886,41 @@ class EngineCore:
+         # Workers need a deferred step's sample_tokens() before the next step.
+         if self.deferred_step is None and self.scheduler.should_schedule():
              scheduler_output = self.scheduler.schedule(self._should_throttle_prefills())
 +            # Batch context for the step-cycle tracer (emulator profile capture).
 +            self._last_scheduler_output = scheduler_output
@@ -225,10 +234,14 @@ index 0d68457f..0b499ff5 100644
 +                model_executed = self._emulator_has_pending_output()
 +            elif not self.is_mm_encoder_only:
                  model_executed = scheduler_output.total_num_scheduled_tokens > 0
-
+-            if model_executed:
++            # Count as step() does: the emulator also claims zero-token steps.
++            if model_executed and scheduler_output.total_num_scheduled_tokens > 0:
+                 self.num_executed_steps += 1
+ 
              if self.is_pooling_model or not model_executed:
-@@ -832,6 +948,9 @@ class EngineCore:
-         ):
+@@ -855,6 +972,9 @@ class EngineCore:
+         with self.log_error_detail(scheduler_output):
              model_output = self._wait_for_output(future)
              if model_output is None:
 +                if self._emulator_produced_nothing(scheduler_output):
@@ -237,10 +250,10 @@ index 0d68457f..0b499ff5 100644
                  # None from sample_tokens() implies that the original execute_model()
                  # call failed - raise that exception.
                  exec_model_fut.result()
-@@ -1856,6 +1975,11 @@ class EngineCoreProc(EngineCore):
+@@ -1929,6 +2049,11 @@ class EngineCoreProc(EngineCore):
          """Called only when there are unfinished local requests."""
          get_watch_dog().feed()
-
+ 
 +        # Optional: time the full step cycle for emulator profile capture
 +        # (VLLM_EMULATOR_TRACE_STEP_CYCLE=1).  None -> no overhead at all.
 +        step_tracer = self._emulator_step_tracer
@@ -249,20 +262,20 @@ index 0d68457f..0b499ff5 100644
          # Step the engine core.
          outputs, model_executed = self.step_fn()
          # Put EngineCoreOutputs into the output queue.
-@@ -1864,6 +1988,9 @@ class EngineCoreProc(EngineCore):
+@@ -1937,6 +2062,9 @@ class EngineCoreProc(EngineCore):
          # Post-step hook.
          self.post_step(model_executed)
-
+ 
 +        if step_tracer is not None and model_executed:
 +            self._record_emulator_step(step_tracer, step_t0)
 +
          # If no model execution happened but there is still scheduler work
          # (e.g. WAITING_FOR_REMOTE_KVS or delayed KV connector frees), yield
          # the GIL briefly to allow background transfer threads to make progress.
-@@ -1872,6 +1999,33 @@ class EngineCoreProc(EngineCore):
-
+@@ -1945,6 +2073,33 @@ class EngineCoreProc(EngineCore):
+ 
          return model_executed
-
+ 
 +    def _record_emulator_step(self, step_tracer, step_t0: float) -> None:
 +        """Record one step-latency sample for emulator profile capture.
 +
@@ -389,6 +402,6 @@ index 229879c0..663a9579 100644
              worker.shutdown()
 +        if self._emulator_executor_hook is not None:
 +            self._emulator_executor_hook.shutdown()
-
+ 
      @classmethod
      def supports_async_scheduling(cls) -> bool:

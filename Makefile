@@ -273,14 +273,15 @@ COMPOSE_CACHE := $(COMPOSE) --profile cache
 # vLLM --kv-transfer-config for the MP connector.  Leave KV_TRANSFER_ARG empty
 # for a plain (baseline) vLLM.
 # lmcache.mp.use_vmm_api=false selects legacy HIP IPC.  Left unset, LMCache
-# >= 0.5.8 asks vLLM for fd-exported KV memory, which vLLM >= 0.34 refuses on
-# ROCm (and with --num-gpu-blocks-override) at engine-config time.
+# >= 0.5.8 asks vLLM for fd-exported KV memory, which vLLM refuses with
+# --num-gpu-blocks-override at engine-config time (and, before v0.35.0, on
+# ROCm whatever the flags).
 # LMCACHE_LAZY_OFFLOAD=false stores every block as it is computed; a benchmark
 # that resets the GPU prefix cache needs that, since a reset drops deferred
 # stores before they reach LMCache.
 LMCACHE_LAZY_OFFLOAD ?= true
-# LMCACHE_USE_VMM_API=true requires patches/vllm/02-vllm-rocm-extensible-kv-fd-exporter.patch
-# in the build; without it vLLM v0.34.0 refuses VMM IPC on ROCm at startup.
+# LMCACHE_USE_VMM_API=true needs vLLM v0.35.0 or later (vllm-project/vllm#67577);
+# before it vLLM refuses VMM IPC on ROCm at startup.
 LMCACHE_USE_VMM_API ?= false
 # Seconds a deferred store may wait before it is sent to LMCache whether or not
 # its GPU blocks are about to be evicted.  0 stores on eviction only, so L1

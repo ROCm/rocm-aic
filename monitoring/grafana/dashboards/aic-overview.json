@@ -2381,7 +2381,7 @@
         }
       ],
       "type": "stat",
-      "description": "Bytes written to the L2 NVMe/NFS store (NIXL POSIX or AIS_MT). Grows as L1 evictions push KV blocks to persistent storage."
+      "description": "Bytes written to the L2 NVMe/NFS store (NIXL POSIX or AIS). Grows as L1 evictions push KV blocks to persistent storage."
     },
     {
       "datasource": {
@@ -3499,7 +3499,7 @@
         }
       ],
       "type": "timeseries",
-      "description": "AIS P2P DMA bytes seen by hsa-snoop. Empty in this stack: the compose command does not pass --ais-snoop to hsa-snoop, and AIS needs a CDNA node on the AIS_MT L2 backend."
+      "description": "AIS P2P DMA bytes seen by hsa-snoop. Empty in this stack: the compose command does not pass --ais-snoop to hsa-snoop, and AIS needs a CDNA node on the AIS L2 backend."
     },
     {
       "collapsed": false,
@@ -5613,7 +5613,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Average LMCache L2 NVMe bytes in use over the selected time window. Grows as L1 evictions write KV chunks to the NIXL POSIX or AIS_MT backend. A stable non-zero value confirms the L2 tier is populated and serving reads.",
+      "description": "Average LMCache L2 NVMe bytes in use over the selected time window. Grows as L1 evictions write KV chunks to the NIXL POSIX or AIS backend. A stable non-zero value confirms the L2 tier is populated and serving reads.",
       "fieldConfig": {
         "defaults": {
           "color": {

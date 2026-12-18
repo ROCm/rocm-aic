@@ -1,0 +1,24 @@
+# What the LMCache client needs at run time, for the aic-vllm image.
+#
+# The vLLM process loads only LMCache's client (the connector, its adapters
+# and the transport), so aic-vllm installs the lmcache wheel with --no-deps
+# and then this list in place of the wheel's own requirements, which are the
+# server's and cap opentelemetry-api below what vLLM needs.
+#
+# The entries are LMCache's requirements/client.txt at LMCACHE_REF (the
+# requirement set of its lmcache-client distribution), unchanged and in its
+# order.  The lmcache-patches job of rocm-aic-check-prs-and-patches.yml fails
+# when they differ, so update this file with LMCACHE_REF.
+blake3
+grpcio>=1.78.0
+msgspec
+numba
+numpy
+nvtx
+opentelemetry-api>=1.20.0
+prometheus_client>=0.18.0
+protobuf>=6.31.1,<7
+pyyaml
+pyzmq>=25.0.0
+requests
+torch

@@ -2,7 +2,6 @@ aic
 AIC
 ais
 AIS
-AIS_MT
 AITER
 agentx
 AgentX

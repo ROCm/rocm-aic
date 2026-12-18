@@ -20,8 +20,8 @@
 #
 #   lmcache — standalone lmcache-server (MP mode)
 #               L1:  GPU/CPU DRAM (--l1-size-gb)  OR  hipFile NVMe slab (GDS L1 mode)
-#               L2a: nixl_store AIS_MT → local NVMe (hipFile P2PDMA)
-#               L2b: nixl_store POSIX  → NFS-over-RDMA
+#               L2a: nixl_store AIS   → local NVMe (hipFile P2PDMA)
+#               L2b: nixl_store POSIX → NFS-over-RDMA
 #
 # Stages:
 #   build     LMCache + runtime ENV                                  (sections 5-8)

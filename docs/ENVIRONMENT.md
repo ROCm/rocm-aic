@@ -88,10 +88,10 @@ keeps equal to bake's.
 | `VLLM_IMAGE_REF` | `aic-vllm:latest` | `docker/docker-compose.yml` | Full `name:tag` of the vLLM image compose starts. `make` exports the version-tagged ref bake resolves; the default is the `:latest` alias a local bake adds |
 | `LMCACHE_IMAGE_REF` | `aic-lmcache:latest` | `docker/docker-compose.yml` | Full `name:tag` of the LMCache image compose starts; resolved the same way as `VLLM_IMAGE_REF` |
 | `HSA_SNOOP_IMAGE` | `aic-hsa-snoop:latest` | `docker/docker-compose.yml` | Full `name:tag` of the hsa-snoop image compose starts |
-| `KVBENCH_IMAGE_REF` | `aic-kvbench:177cf4e` | `docker/docker-compose.yml` | Full `name:tag` of the KVBench image; bake tags it `aic-kvbench:<KVBENCH_IMAGE_TAG>` |
+| `KVBENCH_IMAGE_REF` | `aic-kvbench:4502c29` | `docker/docker-compose.yml` | Full `name:tag` of the KVBench image; bake tags it `aic-kvbench:<KVBENCH_IMAGE_TAG>` |
 | `KVBENCH_IMAGE_TAG` | `substr(KVBENCH_REF, 0, 7)` | `docker/docker-bake.hcl` | Tag of the KVBench image, the short `KVBENCH_REF` |
 | `AIC_VLLM_IMAGE` | `aic-vllm:${_aic_tag:-latest}` | `.slurm/run-build-distribute.sh` | Slurm scripts: `name:tag` of the vLLM image to build, store and run. The tag is the one bake derives |
-| `AIC_LMCACHE_IMAGE` | `aic-lmcache:${_aic_tag:-latest}` | `.slurm/run-build-distribute.sh` | Slurm scripts: `name:tag` of the LMCache image |
+| `AIC_LMCACHE_IMAGE` | `aic-lmcache:${_aic_tag:-latest}`; `${AIC_IMAGE/aic-vllm/aic-lmcache}` (`.slurm/test-nightly-wheels.sbatch`) | `.slurm/run-build-distribute.sh` | Slurm scripts: `name:tag` of the LMCache image |
 | `AIC_HSA_SNOOP_IMAGE` | `aic-hsa-snoop:latest` | `.slurm/run-build-distribute.sh` | Slurm scripts: `name:tag` of the hsa-snoop image built by `build-exporters` and loaded by the cliff job |
 | `AIC_BASE_IMAGE` | `aic-base:${IMAGE_TAG:-latest}` | `.slurm/run-build-distribute.sh` | Slurm scripts: `name:tag` the `bake` command stores the base image under |
 | `AIC_IMAGE` | `${AIC_IMAGE_NAME:-rocm-aic}:${_aic_tag:-latest}`; `rocm-aic:latest` (`monitoring/monitoring-lib.sh`) | `.slurm/run-build-distribute.sh` | Slurm scripts: a complete `name:tag` for the single-image paths, used verbatim; wins over `AIC_IMAGE_NAME`. The monitoring library runs its Prometheus queries from it |
@@ -121,23 +121,23 @@ keeps equal to bake's.
 <!-- BEGIN generated:pins -->
 | Variable | Default | Owner | Description |
 | --- | --- | --- | --- |
-| `PYTORCH_REF` | `abecaa87238d2d43d2641a22d89a51de185779b2` | `docker/docker-bake.hcl` | `ROCm/pytorch` commit built from source. A SHA, because the 2.15 series has no tag |
-| `PYTORCH_SERIES` | `2.15` | `docker/docker-bake.hcl` | Display only: the torch series in the image tag, README and release notes, and the CPU torch the emulate builds install. Bump with `PYTORCH_REF` |
+| `PYTORCH_REF` | `28af14b6966ded1995d135b28849afbcf10c293f` | `docker/docker-bake.hcl` | `ROCm/pytorch` commit built from source. A SHA, because `ROCm/pytorch` tags no release of the series |
+| `PYTORCH_SERIES` | `2.16` | `docker/docker-bake.hcl` | Display only: the torch series in the image tag, README and release notes, and the CPU torch the emulate builds install. Bump with `PYTORCH_REF` |
 | `TORCHVISION_REF` | `v0.29.2` | `docker/docker-bake.hcl` | Ref of torchvision built against that PyTorch |
-| `VLLM_REF` | `v0.34.0` | `docker/docker-bake.hcl` | vLLM ref |
+| `VLLM_REF` | `v0.35.0` | `docker/docker-bake.hcl` | vLLM ref |
 | `LLM_EMU_REF` | `b71c602` | `docker/docker-bake.hcl` | llm-emu ref (the emulation plugin) |
-| `AITER_REF` | `v0.1.29.post1` | `docker/docker-bake.hcl` | ROCm AITER ref installed into every image; override only together with a validated `FLASH_ATTN_REF` |
-| `FLASH_ATTN_REF` | `0e60e394` | `docker/docker-bake.hcl` | FlashAttention ref, built for the CDNA (`gfx9*`) arches only |
-| `LMCACHE_REF` | `v0.5.8` | `docker/docker-bake.hcl` | LMCache ref |
-| `NIXL_REF` | `v1.5.2` | `docker/docker-bake.hcl` | NIXL ref |
+| `AITER_REF` | `v0.1.32` | `docker/docker-bake.hcl` | ROCm AITER ref installed into every image; override only together with a validated `FLASH_ATTN_REF` |
+| `FLASH_ATTN_REF` | `4a948e9c` | `docker/docker-bake.hcl` | FlashAttention ref, built for the CDNA (`gfx9*`) arches only |
+| `LMCACHE_REF` | `v0.5.9` | `docker/docker-bake.hcl` | LMCache ref |
+| `NIXL_REF` | `v1.6.0` | `docker/docker-bake.hcl` | NIXL ref |
 | `CUPY_VERSION` | `14.2.0` | `docker/docker-bake.hcl` | `cupy-rocm-7-0` release installed into `aic-lmcache` and `aic-vllm` |
-| `UCX_REF` | `v1.22.0` | `docker/docker-bake.hcl` | UCX ref (NIXL's transport) source-built into the base image |
+| `UCX_REF` | `v1.23.0` | `docker/docker-bake.hcl` | UCX ref (NIXL's transport) source-built into the base image |
 | `HSA_SNOOP_REF` | `v1.10.1` | `docker/docker-bake.hcl` | hsa-snoop ref |
 | `CLR_REF` | `release/therock-10.2` | `docker/docker-bake.hcl` | `ROCm/rocm-systems` ref the patched `libamdhip64` in the base image is built from; bump it together with `ROCM_VERSION` |
 | `TRITON_REF` | `release/internal/3.8.x` | `docker/docker-bake.hcl` | Triton ref source-built into the base image |
 | `NVME_EXPORTER_VERSION` | `3.0.0` | `docker/docker-bake.hcl` | `nvme_exporter` release packaged into the NVMe exporter image |
 | `RDMA_EXPORTER_VERSION` | `0.7.5` | `docker/docker-bake.hcl` | `rdma_exporter` release packaged into the RDMA exporter image |
-| `KVBENCH_REF` | `177cf4e7c46ece8e03a701f89b60cd3a329f45fd` | `docker/docker-bake.hcl` | KVBench commit |
+| `KVBENCH_REF` | `4502c29b8276a14ea08a7ab627648d31e687174c` | `docker/docker-bake.hcl` | KVBench commit |
 | `KVBENCH_LMCACHE_VERSION` | `0.5.6` | `docker/docker-bake.hcl` | LMCache release (from `PyPI`) installed into the KVBench image. Not `LMCACHE_REF`: KVBench pins its own compatible range |
 | `AIPERF_VERSION` | `0.13.0` | `docker/docker-bake.hcl` | `aiperf` release installed into the `aic-client` image, in its own virtualenv; `latest` takes whatever `PyPI` serves on the day of the build |
 | `AGENTX_HARNESS_VERSION` | `1.0.14` | `docker/docker-bake.hcl` | `agentx-harness` release installed into the `aic-client` image, in its own virtualenv, as `agentx`. The client the published AgentX results are produced with; it bundles its own `aiperf`, which alone defines the `agentx` scenario |
@@ -300,9 +300,9 @@ keeps equal to bake's.
 | --- | --- | --- | --- |
 | `LMCACHE_PORT` | `6555` | `docker/docker-compose.yml` | ZMQ listen port of the LMCache MP server |
 | `LMCACHE_L1_SIZE_GB` | `20` | `docker/docker-compose.yml` | L1 cap in GiB: DRAM in the standard mode, slab size in GDS mode |
-| `AIC_L2_BACKEND` | `nixl`; `nixl_posix` (`lmcache-emulator`); `nixl_posix` (`Makefile`, SPUR) | `docker/docker-compose.yml` | L2 backend: `nixl` (AIS_MT NVMe plus POSIX NFS), `nixl_posix`, `nixl_posix_dynamic`, `local_disk` (LMCache's own disk backend through a mounted config) or `none`. `nixl_posix` is the SPUR and emulation default |
-| `AIC_NIXL_BACKEND` | `AIS_MT` | `docker/docker-compose.yml` | NIXL plugin of the `nixl` backend: `AIS_MT` (hipFile, P2PDMA) or `POSIX` |
-| `AIC_NIXL_USE_DIRECT_IO` | `true` | `docker/docker-compose.yml` | `O_DIRECT` for the AIS_MT NVMe pool. The POSIX plugin always uses buffered I/O |
+| `AIC_L2_BACKEND` | `nixl_posix_dynamic`; `nixl_posix` (`lmcache-emulator`); `nixl_posix` (`Makefile`, SPUR) | `docker/docker-compose.yml` | L2 backend: `nixl_posix_dynamic` (NIXL POSIX, one file per KV chunk, kept across restarts), `nixl_posix` (NIXL POSIX on a fixed pool of files), `nixl` (AIS NVMe plus POSIX NFS; does not start on ROCm 10.2, where hipFile takes GPU memory only), `local_disk` (LMCache's own disk backend through a mounted config) or `none`. `nixl_posix` is the SPUR and emulation default |
+| `AIC_NIXL_BACKEND` | `AIS` | `docker/docker-compose.yml` | NIXL plugin of the `nixl` backend: `AIS` (hipFile, P2PDMA) or `POSIX` |
+| `AIC_NIXL_USE_DIRECT_IO` | `true` | `docker/docker-compose.yml` | `O_DIRECT` for the AIS NVMe pool. The POSIX plugin always uses buffered I/O |
 | `LMCACHE_NVME_POOL` | `4096` | `docker/docker-compose.yml` | NIXL pool slots of the NVMe adapter |
 | `LMCACHE_NVME_SLOT_SIZE` | `268435456` | `docker/docker-compose.yml` | File size per NVMe pool slot, bytes (256 MiB) |
 | `LMCACHE_NFS_POOL` | `1024` | `docker/docker-compose.yml` | NIXL pool slots of the NFS adapter |
@@ -358,7 +358,7 @@ keeps equal to bake's.
 | `LMCACHE_LAZY_OFFLOAD_MAX_DEFERRAL` | `30.0` | `Makefile` | `lmcache.mp.lazy_offload_max_deferral_seconds` in the connector JSON `make` builds: how long a deferred store may wait before it is sent to LMCache regardless of eviction pressure. `0` stores a block only when the GPU is about to evict it, so L1 extends the GPU cache instead of mirroring it |
 | `LMCACHE_LAZY_OFFLOAD_HORIZON_STEPS` | `2.5` | `Makefile` | `lmcache.mp.lazy_offload_horizon_steps` in the connector JSON `make` builds: scheduler steps of lookahead before a block counts as about to be evicted. Raising it starts a deferred store earlier, which matters when the deadline is 0 and every store races the GPU |
 | `LMCACHE_LAZY_OFFLOAD_MAX_DRAIN_PER_STEP` | `64` | `Makefile` | `lmcache.mp.lazy_offload_max_drain_per_step` in the connector JSON `make` builds: cap on the deferred stores one scheduler step may release, which bounds the store work a single step can trigger |
-| `LMCACHE_USE_VMM_API` | `false` | `Makefile` | `lmcache.mp.use_vmm_api` in the connector JSON `make` builds. `true` uses the ROCm VMM fd-export path; requires `patches/vllm/02-vllm-rocm-extensible-kv-fd-exporter.patch` in the build |
+| `LMCACHE_USE_VMM_API` | `false` | `Makefile` | `lmcache.mp.use_vmm_api` in the connector JSON `make` builds. `true` uses the ROCm VMM fd-export path; needs vLLM v0.35.0 or later |
 | `VLLM_EXTRA_ARGS` | (empty) | `docker/docker-compose.yml` | Extra `vllm serve` arguments appended verbatim; single-quote embedded JSON |
 | `VLLM_LOGGING_LEVEL` | `INFO`; `WARNING` (`.slurm/run-cliff.sbatch`) | `docker/docker-compose.yml` | vLLM log level |
 | `VLLM_SERVER_DEV_MODE` | `1` | `docker/docker-compose.yml` | `1` enables vLLM's development endpoints, which the tests use to reset the GPU prefix cache |

@@ -20,7 +20,7 @@ make cliff-short          # 1-point smoke test of the whole flow
 ```
 
 `smoke-test` validates the image on a GPU+NVMe node (GPU/arch, vLLM + LMCache
-imports, `ais-check`, `nvme list`, the NIXL AIS_MT plugin). After those
+imports, `ais-check`, `nvme list`, the NIXL AIS plugin). After those
 checks it
 also stands up the full exporter fleet + Prometheus (the same
 `monitoring/monitoring-lib.sh` the cliff uses), scrapes briefly, health-checks
