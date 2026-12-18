@@ -233,6 +233,18 @@ jobs:
           else
             echo "[emulate-test] WARN: no 'load_model SKIPPED' line; weights may have been loaded"
           fi
+          # When vLLM's own Worker.init_device raises, the plugin tries to
+          # build the model runner by hand, installs a do-nothing one if that
+          # raises too, and still serves: the executor hook never reaches the
+          # worker.  That is how a plugin only partly ported to a new vLLM
+          # passes every check above.
+          if grep -q 'gpu_worker.init_device fallback' "${logfile}"; then
+            echo "[emulate-test] FAIL: Worker.init_device did not complete; the llm-emu plugin needs porting to this vLLM" >&2
+            grep 'gpu_worker.init_device fallback' "${logfile}" | head -3 >&2
+            rc=1
+          else
+            echo "[emulate-test] OK: the worker initialised without the plugin's fallback"
+          fi
           if grep -q '\[ExecutorHook\] step=' "${logfile}"; then
             echo "[emulate-test] OK: steps served from the profile pack"
           else

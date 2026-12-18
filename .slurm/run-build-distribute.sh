@@ -2910,6 +2910,13 @@ if grep -q '\[ExecutorHook\] step=' "\${logfile}"; then
 else
     echo "[emulate-test] FAIL: no emulated step was recorded" >&2; rc=1
 fi
+# vLLM's own Worker.init_device raised and the plugin worked around it.  The
+# server answers either way: the executor hook never reaches the worker.
+if grep -q 'gpu_worker.init_device fallback' "\${logfile}"; then
+    echo "[emulate-test] FAIL: Worker.init_device did not complete; the llm-emu plugin needs porting to this vLLM" >&2; rc=1
+else
+    echo "[emulate-test] OK: the worker initialised without the plugin's fallback"
+fi
 
 [ "\${rc}" -eq 0 ] && echo "[emulate-test] ALL CHECKS PASSED" || echo "[emulate-test] SOME CHECKS FAILED"
 exit \${rc}
@@ -3217,6 +3224,14 @@ _want() {  # \$1=file \$2=pattern \$3=description
 # 1-2. Still emulating: the hook engaged and no weights were materialized.
 _want "\${vlog}" '\[ExecutorEmulatorHook\] Enabled' "executor hook active"
 _want "\${vlog}" 'load_model SKIPPED'               "model weights never loaded"
+#      ... and vLLM's own Worker.init_device completed, without the plugin's
+#      fallback.  The server answers either way.
+if grep -q 'gpu_worker.init_device fallback' "\${vlog}"; then
+    echo "[emulate-mp-test] FAIL: Worker.init_device did not complete; the llm-emu plugin needs porting to this vLLM" >&2
+    rc=1
+else
+    echo "[emulate-mp-test] OK: the worker initialised without the plugin's fallback"
+fi
 # 3. The fake VRAM buffers were built and handed to the connector.  Without
 #    this the connector exists but has nothing registered, and every
 #    store/retrieve silently no-ops.

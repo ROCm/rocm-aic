@@ -249,6 +249,11 @@ test-emulate-local: ensure-compose check-stack prep-dirs
 	else \
 	    echo "FAIL: no emulated steps recorded in logs" >&2; rc=1; \
 	fi; \
+	if grep -q 'gpu_worker.init_device fallback' "$$logfile"; then \
+	    echo "FAIL: Worker.init_device did not complete; the llm-emu plugin needs porting to this vLLM" >&2; rc=1; \
+	else \
+	    echo "OK: the worker initialised without the plugin's fallback"; \
+	fi; \
 	$(COMPOSE) --profile emulate down --remove-orphans >/dev/null 2>&1; \
 	[ "$$rc" -eq 0 ] && echo "=== test-emulate-local PASSED ===" || { echo "=== test-emulate-local FAILED ===" >&2; exit 1; }
 

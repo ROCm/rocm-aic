@@ -122,7 +122,9 @@ failure mode is a silent fall-through to real execution:
    (`usage.completion_tokens > 0`);
 3. the log shows `[ExecutorEmulatorHook] Enabled` — the hook engaged;
 4. the log shows `[ExecutorHook] step=` — steps came from the pack;
-5. the log shows `load_model SKIPPED` — no weights were materialized.
+5. the log shows `load_model SKIPPED` — no weights were materialized;
+6. the log has no `gpu_worker.init_device fallback` — vLLM's own
+   `Worker.init_device` completed, so the plugin matches the vLLM it runs in.
 
 By hand, on any host with docker:
 
