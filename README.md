@@ -5,7 +5,7 @@
 [![ROCm](https://img.shields.io/badge/ROCm-10.2-green.svg)](https://rocm.docs.amd.com/en/docs-10.2.0/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.15-blue.svg)](https://github.com/ROCm/pytorch/tree/abecaa87238d2d43d2641a22d89a51de185779b2)
 [![AITER](https://img.shields.io/badge/AITER-v0.1.29.post1-blue.svg)](https://github.com/ROCm/aiter/tree/v0.1.29.post1)
-[![vLLM](https://img.shields.io/badge/vLLM-v0.34.0-blue.svg)](https://github.com/vllm-project/vllm/tree/v0.34.0)
+[![vLLM](https://img.shields.io/badge/vLLM-v0.35.0-blue.svg)](https://github.com/vllm-project/vllm/tree/v0.35.0)
 [![LMCache](https://img.shields.io/badge/LMCache-v0.5.9-blue.svg)](https://github.com/LMCache/LMCache/tree/v0.5.9)
 [![NIXL](https://img.shields.io/badge/NIXL-v1.6.0-blue.svg)](https://github.com/ai-dynamo/nixl/tree/v1.6.0)
 [![HSA-Snoop](https://img.shields.io/badge/HSA--Snoop-v1.10.1-blue.svg)](https://github.com/sbates130272/hsa-snoop/tree/v1.10.1)
@@ -50,10 +50,10 @@ under workloads that reflect real-world use.
 | --- | --- | --- |
 | Base OS | `rocm/dev-ubuntu-26.04:10.2.0-full` | Ubuntu 26.04, ROCm 10.2, Python 3.14 |
 | PyTorch | `ROCm/pytorch` (source build) | `2.15 (abecaa8)` |
-| Triton | `ROCm/triton` (source build) | `release/internal/3.8.x` (669b31ac, vLLM v0.34.0 validated) |
-| vLLM | `github.com/vllm-project/vllm` (source build) | `v0.34.0` + 3 AMD patches |
+| Triton | `ROCm/triton` (source build) | `release/internal/3.8.x` (branch head; vLLM v0.35.0 pins 669b31ac on it) |
+| vLLM | `github.com/vllm-project/vllm` (source build) | `v0.35.0` + 2 AMD patches |
 | AITER | `ROCm/aiter` (source build) | `v0.1.29.post1` |
-| FlashAttention | `Dao-AILab/flash-attention` (source build) | `0e60e394` |
+| FlashAttention | `Dao-AILab/flash-attention` (source build) | `4a948e9c` |
 | LMCache | `LMCache/LMCache` (upstream) | `v0.5.9` + 6 AMD patches |
 | NIXL | `ai-dynamo/nixl` (upstream) | `v1.6.0` + `nixl-rocm-ais-mt.patch` |
 | HSA Snoop | `sbates130272/hsa-snoop` (source build) | `v1.10.1` |
@@ -61,14 +61,15 @@ under workloads that reflect real-world use.
 `aic-vllm` installs the LMCache wheel without the wheel's requirements, and
 LMCache's client requirement set in their place. The vLLM process loads only
 the LMCache client, and the wheel's requirements are the server's: they cap
-OpenTelemetry at 1.40.0, below the 1.45.1 that vLLM v0.34.0 declares. The
+OpenTelemetry at 1.40.0, below the 1.45.1 that vLLM v0.35.0 declares. The
 image build checks that the client modules vLLM loads import and that the
 packages the two share still satisfy vLLM; `pip check` in the image reports
 the server requirements left unmet.
 
-The vLLM `--kv-transfer-config` must carry `"lmcache.mp.use_vmm_api": false`
-(the `Makefile` JSON does). Without it LMCache v0.5.9 asks vLLM for
-fd-exported KV memory, which vLLM v0.34.0 refuses on ROCm at startup.
+The vLLM `--kv-transfer-config` should carry `"lmcache.mp.use_vmm_api"`
+explicitly (the `Makefile` JSON does, from `LMCACHE_USE_VMM_API`, default
+`false`). vLLM v0.35.0 no longer refuses fd-exported KV memory on ROCm, so
+`true` selects that path where v0.34.0 failed at startup.
 
 ## Pip Nightly Wheels
 

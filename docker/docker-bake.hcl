@@ -50,11 +50,11 @@ variable "PYTORCH_REF"       { default = "abecaa87238d2d43d2641a22d89a51de185779
 # emulate builds install.  Bump alongside PYTORCH_REF.
 variable "PYTORCH_SERIES"    { default = "2.15" }
 variable "TORCHVISION_REF"   { default = "v0.29.2" }
-variable "VLLM_REF"          { default = "v0.34.0" }
+variable "VLLM_REF"          { default = "v0.35.0" }
 variable "VLLM_TARGET_DEVICE" { default = "rocm" }
 variable "LLM_EMU_REF"       { default = "b71c602" }
 variable "AITER_REF"         { default = "v0.1.29.post1" }
-variable "FLASH_ATTN_REF"    { default = "0e60e394" }
+variable "FLASH_ATTN_REF"    { default = "4a948e9c" }
 variable "LMCACHE_REF"       { default = "v0.5.9" }
 variable "NIXL_REF"          { default = "v1.6.0" }
 # cupy-rocm-7-0 on both ends of the HIP IPC path (aic-lmcache and aic-vllm).
@@ -81,7 +81,7 @@ variable "ROCM_APT_KEYRING_URL" { default = "https://repo.amd.com/rocm/packages/
 # from ROCM_VERSION: the 10.2 branch is release/therock-10.2, with no patch level.
 variable "CLR_REF"            { default = "release/therock-10.2" }
 # Triton is source-built for aic-base; the ref follows vLLM's Dockerfile.rocm_base
-# (v0.34.0; branch head 669b31ac when pinned).
+# (v0.35.0 pins 669b31ac on this branch; the head was 89c3a46 on 2026-12-17).
 variable "TRITON_REF"         { default = "release/internal/3.8.x" }
 
 # Repository URLs — forwarded like the pins so a build can be pointed at a fork.

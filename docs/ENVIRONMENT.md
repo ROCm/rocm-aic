@@ -124,10 +124,10 @@ keeps equal to bake's.
 | `PYTORCH_REF` | `abecaa87238d2d43d2641a22d89a51de185779b2` | `docker/docker-bake.hcl` | `ROCm/pytorch` commit built from source. A SHA, because the 2.15 series has no tag |
 | `PYTORCH_SERIES` | `2.15` | `docker/docker-bake.hcl` | Display only: the torch series in the image tag, README and release notes, and the CPU torch the emulate builds install. Bump with `PYTORCH_REF` |
 | `TORCHVISION_REF` | `v0.29.2` | `docker/docker-bake.hcl` | Ref of torchvision built against that PyTorch |
-| `VLLM_REF` | `v0.34.0` | `docker/docker-bake.hcl` | vLLM ref |
+| `VLLM_REF` | `v0.35.0` | `docker/docker-bake.hcl` | vLLM ref |
 | `LLM_EMU_REF` | `b71c602` | `docker/docker-bake.hcl` | llm-emu ref (the emulation plugin) |
 | `AITER_REF` | `v0.1.29.post1` | `docker/docker-bake.hcl` | ROCm AITER ref installed into every image; override only together with a validated `FLASH_ATTN_REF` |
-| `FLASH_ATTN_REF` | `0e60e394` | `docker/docker-bake.hcl` | FlashAttention ref, built for the CDNA (`gfx9*`) arches only |
+| `FLASH_ATTN_REF` | `4a948e9c` | `docker/docker-bake.hcl` | FlashAttention ref, built for the CDNA (`gfx9*`) arches only |
 | `LMCACHE_REF` | `v0.5.9` | `docker/docker-bake.hcl` | LMCache ref |
 | `NIXL_REF` | `v1.6.0` | `docker/docker-bake.hcl` | NIXL ref |
 | `CUPY_VERSION` | `14.2.0` | `docker/docker-bake.hcl` | `cupy-rocm-7-0` release installed into `aic-lmcache` and `aic-vllm` |
@@ -358,7 +358,7 @@ keeps equal to bake's.
 | `LMCACHE_LAZY_OFFLOAD_MAX_DEFERRAL` | `30.0` | `Makefile` | `lmcache.mp.lazy_offload_max_deferral_seconds` in the connector JSON `make` builds: how long a deferred store may wait before it is sent to LMCache regardless of eviction pressure. `0` stores a block only when the GPU is about to evict it, so L1 extends the GPU cache instead of mirroring it |
 | `LMCACHE_LAZY_OFFLOAD_HORIZON_STEPS` | `2.5` | `Makefile` | `lmcache.mp.lazy_offload_horizon_steps` in the connector JSON `make` builds: scheduler steps of lookahead before a block counts as about to be evicted. Raising it starts a deferred store earlier, which matters when the deadline is 0 and every store races the GPU |
 | `LMCACHE_LAZY_OFFLOAD_MAX_DRAIN_PER_STEP` | `64` | `Makefile` | `lmcache.mp.lazy_offload_max_drain_per_step` in the connector JSON `make` builds: cap on the deferred stores one scheduler step may release, which bounds the store work a single step can trigger |
-| `LMCACHE_USE_VMM_API` | `false` | `Makefile` | `lmcache.mp.use_vmm_api` in the connector JSON `make` builds. `true` uses the ROCm VMM fd-export path; requires `patches/vllm/02-vllm-rocm-extensible-kv-fd-exporter.patch` in the build |
+| `LMCACHE_USE_VMM_API` | `false` | `Makefile` | `lmcache.mp.use_vmm_api` in the connector JSON `make` builds. `true` uses the ROCm VMM fd-export path; needs vLLM v0.35.0 or later |
 | `VLLM_EXTRA_ARGS` | (empty) | `docker/docker-compose.yml` | Extra `vllm serve` arguments appended verbatim; single-quote embedded JSON |
 | `VLLM_LOGGING_LEVEL` | `INFO`; `WARNING` (`.slurm/run-cliff.sbatch`) | `docker/docker-compose.yml` | vLLM log level |
 | `VLLM_SERVER_DEV_MODE` | `1` | `docker/docker-compose.yml` | `1` enables vLLM's development endpoints, which the tests use to reset the GPU prefix cache |
