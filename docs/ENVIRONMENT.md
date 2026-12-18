@@ -126,7 +126,7 @@ keeps equal to bake's.
 | `TORCHVISION_REF` | `v0.29.2` | `docker/docker-bake.hcl` | Ref of torchvision built against that PyTorch |
 | `VLLM_REF` | `v0.35.0` | `docker/docker-bake.hcl` | vLLM ref |
 | `LLM_EMU_REF` | `b71c602` | `docker/docker-bake.hcl` | llm-emu ref (the emulation plugin) |
-| `AITER_REF` | `v0.1.29.post1` | `docker/docker-bake.hcl` | ROCm AITER ref installed into every image; override only together with a validated `FLASH_ATTN_REF` |
+| `AITER_REF` | `v0.1.32` | `docker/docker-bake.hcl` | ROCm AITER ref installed into every image; override only together with a validated `FLASH_ATTN_REF` |
 | `FLASH_ATTN_REF` | `4a948e9c` | `docker/docker-bake.hcl` | FlashAttention ref, built for the CDNA (`gfx9*`) arches only |
 | `LMCACHE_REF` | `v0.5.9` | `docker/docker-bake.hcl` | LMCache ref |
 | `NIXL_REF` | `v1.6.0` | `docker/docker-bake.hcl` | NIXL ref |

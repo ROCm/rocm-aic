@@ -4,7 +4,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Linux-lightgrey.svg)](README.md)
 [![ROCm](https://img.shields.io/badge/ROCm-10.2-green.svg)](https://rocm.docs.amd.com/en/docs-10.2.0/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.15-blue.svg)](https://github.com/ROCm/pytorch/tree/abecaa87238d2d43d2641a22d89a51de185779b2)
-[![AITER](https://img.shields.io/badge/AITER-v0.1.29.post1-blue.svg)](https://github.com/ROCm/aiter/tree/v0.1.29.post1)
+[![AITER](https://img.shields.io/badge/AITER-v0.1.32-blue.svg)](https://github.com/ROCm/aiter/tree/v0.1.32)
 [![vLLM](https://img.shields.io/badge/vLLM-v0.35.0-blue.svg)](https://github.com/vllm-project/vllm/tree/v0.35.0)
 [![LMCache](https://img.shields.io/badge/LMCache-v0.5.9-blue.svg)](https://github.com/LMCache/LMCache/tree/v0.5.9)
 [![NIXL](https://img.shields.io/badge/NIXL-v1.6.0-blue.svg)](https://github.com/ai-dynamo/nixl/tree/v1.6.0)
@@ -52,7 +52,7 @@ under workloads that reflect real-world use.
 | PyTorch | `ROCm/pytorch` (source build) | `2.15 (abecaa8)` |
 | Triton | `ROCm/triton` (source build) | `release/internal/3.8.x` (branch head; vLLM v0.35.0 pins 669b31ac on it) |
 | vLLM | `github.com/vllm-project/vllm` (source build) | `v0.35.0` + 2 AMD patches |
-| AITER | `ROCm/aiter` (source build) | `v0.1.29.post1` |
+| AITER | `ROCm/aiter` (source build) | `v0.1.32` |
 | FlashAttention | `Dao-AILab/flash-attention` (source build) | `4a948e9c` |
 | LMCache | `LMCache/LMCache` (upstream) | `v0.5.9` + 6 AMD patches |
 | NIXL | `ai-dynamo/nixl` (upstream) | `v1.6.0` + `nixl-rocm-ais-mt.patch` |

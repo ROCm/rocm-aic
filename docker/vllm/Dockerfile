@@ -154,7 +154,7 @@ COPY patches/aiter/ /app/patches/aiter/
 # `wint4` (INT4-weight) MoE kernels -- 51 of the 352 arch-correct jobs on job
 # 68149555, all named flydsl_moe{1,2}_abf16_wint4_bf16_*.  AITER lists them
 # under gfx942's cu_num but they did not compile for it in v0.1.22.post1.  Not
-# re-measured on v0.1.29.post1: revisit whether it is still needed.
+# re-measured on v0.1.29.post1 or v0.1.32: revisit whether it is still needed.
 #
 # The AOT worker count has no knob of its own any more
 # (AITER_FLYDSL_AOT_WORKERS is gone in v0.1.29): setup.py adopts MAX_JOBS as
