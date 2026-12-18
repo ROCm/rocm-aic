@@ -140,7 +140,7 @@ jobs:
           current="$(bash "${renderer}" "${args[@]}")"
           printf '%s\n' "${current}" | grep -Eq "^- \*\*Build base:\*\* [^${dollar}]+ \(ROCm [^,]+, Python 3\.14, x86_64\)$"
           printf '%s\n' "${current}" | grep -Eq "^- \*\*LMCache:\*\* .+ @ ${markdown_tick}[^${markdown_tick}]+${markdown_tick} \+ AIC patches$"
-          printf '%s\n' "${current}" | grep -Eq "^- \*\*NIXL:\*\* .+ @ ${markdown_tick}[^${markdown_tick}]+${markdown_tick} \+ nixl-rocm-ais-mt patch$"
+          printf '%s\n' "${current}" | grep -Eq "^- \*\*NIXL:\*\* .+ @ ${markdown_tick}[^${markdown_tick}]+${markdown_tick} \+ AIS backend backport$"
           printf '%s\n' "${current}" | grep -Fq "https://github.com/ROCm/rocm-aic/releases/download/v-test/lmcache-0.5.6-cp312-cp312-linux_x86_64.whl"
 
           # Pins come from docker-bake.hcl, so a bake variable override must show up.

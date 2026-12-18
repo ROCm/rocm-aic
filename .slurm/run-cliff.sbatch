@@ -20,7 +20,7 @@
 # MI300X + local-NVMe node, sweeping all three arms sequentially:
 #
 #   1. vram_only        plain vLLM, VRAM prefix cache only (the "cliff" baseline)
-#   2. kvd_v2 (nvme)    LMCache MP: DRAM L1 + NIXL AIS_MT -> local NVMe L2a (+POSIX L2b)
+#   2. kvd_v2 (nvme)    LMCache MP: DRAM L1 + NIXL AIS -> local NVMe L2a (+POSIX L2b)
 #   3. kvd_v2 (gds)     LMCache MP: hipFile GDS NVMe slab as L1
 #
 # ALL arms drive the SAME docker/docker-compose.yml (docker compose v2, installed
@@ -156,7 +156,7 @@ fi
 # knob (built in the compose-stack setup block below).  Empty => no scaling.
 LMCACHE_L1_SIZE_GB="${LMCACHE_L1_SIZE_GB:-20}"
 LMCACHE_NVME_POOL="${LMCACHE_NVME_POOL:-4096}"
-# POSIX-specific pool (separate from AIS_MT's 256 MiB staging buffer).  L2
+# POSIX-specific pool (separate from AIS's 256 MiB staging buffer).  L2
 # capacity is pool x compose's 16 MiB LMCACHE_NIXL_POSIX_SLOT_SIZE = 512 GiB;
 # the c=250 sweep stores 250×71=17,750 chunks of ~18 MiB (gpt-oss-120b at the
 # default kv-cache-dtype auto = bf16, chunk_size=256), about 320 GiB; half
@@ -200,14 +200,14 @@ LMCACHE_MAX_LOCAL_CPU_SIZE="${LMCACHE_MAX_LOCAL_CPU_SIZE:-40}"
 # DRAM L1 / NIXL staging pressure at high concurrency) instead of erroring.
 # Empty -> omit the field entirely (vLLM's own default applies).
 AIC_KV_LOAD_FAILURE_POLICY="${AIC_KV_LOAD_FAILURE_POLICY:-}"
-# nvme-arm L2 backend selector: 'nixl' (default) -> NIXL AIS_MT.  'local_disk' -> LMCache's NATIVE POSIX LocalDiskBackend
+# nvme-arm L2 backend selector: 'nixl' (default) -> NIXL AIS.  'local_disk' -> LMCache's NATIVE POSIX LocalDiskBackend
 # (one .pt file per chunk, no NIXL) -- a real indexed persistent tier that coexists
 # with the DRAM L1.  Lets us A/B native-POSIX-disk vs NIXL for the L2.
 AIC_L2_BACKEND="${AIC_L2_BACKEND:-nixl}"
-# When AIC_L2_BACKEND=nixl(_posix): which NIXL plugin.  AIS_MT = hipFile.
+# When AIC_L2_BACKEND=nixl(_posix): which NIXL plugin.  AIS = hipFile.
 # POSIX = NIXL's FIRST-CLASS POSIX plugin.  AIC_L2_BACKEND=nixl_posix forces
 # POSIX below.
-AIC_NIXL_BACKEND="${AIC_NIXL_BACKEND:-AIS_MT}"
+AIC_NIXL_BACKEND="${AIC_NIXL_BACKEND:-AIS}"
 # local_disk L2 knobs (only used when AIC_L2_BACKEND=local_disk):
 AIC_LOCAL_DISK_SIZE_GB="${AIC_LOCAL_DISK_SIZE_GB:-320}" # max_local_disk_size (GB)
 # use_odirect=false -> buffered I/O through the PAGE CACHE (page cache acts as a fast
@@ -393,7 +393,7 @@ provision_storage() {
     log "storage: AIC_NVME_AUTO=0 -- using node-local /tmp on the root disk"
   fi
   AIC_LOCAL_ROOT="${AIC_LOCAL_ROOT:-/tmp/aic-cliff.${SLURM_JOB_ID:-manual}}"
-  NVME_DATA="${NVME_DATA:-${AIC_LOCAL_ROOT}/nvme}"         # L2a AIS_MT pool
+  NVME_DATA="${NVME_DATA:-${AIC_LOCAL_ROOT}/nvme}"         # L2a AIS pool
   NFS_DATA="${NFS_DATA:-${AIC_LOCAL_ROOT}/nfs}"            # L2b POSIX pool (local stand-in)
   GDS_SLAB_DATA="${GDS_SLAB_DATA:-${AIC_LOCAL_ROOT}/slab}" # GDS L1 slab
 }
@@ -620,7 +620,7 @@ HF_ENV=(-e HF_HOME=/hf -e HF_HUB_CACHE=/hf/hub -e HF_HUB_OFFLINE=1
 # namespaces, and lmcache is behind the `cache` profile).  The nvme/gds arms
 # add `--profile cache`, so the standalone lmcache server runs and vllm connects
 # to it with LMCacheMPConnector -- i.e. LMCache MP mode on every kvd arm.
-# Per-arm topology (GDS slab vs AIS_MT NVMe L2 vs local_disk) is selected
+# Per-arm topology (GDS slab vs AIS NVMe L2 vs local_disk) is selected
 # through the env exported below; the arm functions flip GDS_MODE /
 # AIC_L2_BACKEND / LMCACHE_L1_SIZE_GB / KV_TRANSFER_ARG before `compose up`.
 COMPOSE_FILE="${REPO}/docker/docker-compose.yml"
@@ -917,7 +917,7 @@ run_arm_vram() {
 
 # =============================================================================
 # Arm B — kvd_v2 : LMCache MP mode (standalone lmcache server + LMCacheMPConnector)
-#   mode "nvme" -> DRAM L1 + NIXL AIS_MT NVMe L2 (hipFile P2PDMA) [+ POSIX L2b].
+#   mode "nvme" -> DRAM L1 + NIXL AIS NVMe L2 (hipFile P2PDMA) [+ POSIX L2b].
 #                  AIC_L2_BACKEND=local_disk swaps the L2 for LMCache's native
 #                  LocalDiskBackend (POSIX .pt-per-chunk) via a mounted config.
 #   mode "gds"  -> hipFile GDS NVMe slab as L1 (GDS_MODE=1).
@@ -994,7 +994,7 @@ run_arm_kvd() { # $1=mode(nvme|gds) $2=out_csv
       if [[ "${AIC_NIXL_BACKEND}" == "POSIX" ]]; then
         _l2desc="NIXL POSIX NVMe L2 (DRAM L1 ${LMCACHE_L1_SIZE_GB}GB, pool ${LMCACHE_NIXL_POSIX_POOL}, ${_posix_knobs_log})"
       else
-        _l2desc="NIXL AIS_MT NVMe L2 + POSIX L2b (DRAM L1 ${LMCACHE_L1_SIZE_GB}GB, pool ${LMCACHE_NVME_POOL})"
+        _l2desc="NIXL AIS NVMe L2 + POSIX L2b (DRAM L1 ${LMCACHE_L1_SIZE_GB}GB, pool ${LMCACHE_NVME_POOL})"
       fi
     fi
   fi

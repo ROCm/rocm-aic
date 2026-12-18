@@ -7,8 +7,8 @@
 #   lmcache — standalone lmcache-server (MP mode)
 #               Standard mode (GDS_MODE unset):
 #                 L1:  GPU/CPU DRAM (--l1-size-gb)
-#                 L2a: nixl_store AIS_MT → local NVMe at NVME_DATA (hipFile P2PDMA)
-#                 L2b: nixl_store POSIX  → NFS-over-RDMA (host pre-mounted)
+#                 L2a: nixl_store AIS   → local NVMe at NVME_DATA (hipFile P2PDMA)
+#                 L2b: nixl_store POSIX → NFS-over-RDMA (host pre-mounted)
 #               GDS L1 mode (GDS_MODE=1):
 #                 L1:  NVMe slab at GDS_SLAB_DATA (hipFile on ROCm, cuFile on NVIDIA — auto-detected)
 #               local_disk L2 (AIC_L2_BACKEND=local_disk):
@@ -38,7 +38,7 @@
 # are docker/docker-bake.hcl's and have no effect here.
 #
 # Needed for a real run: HF_TOKEN (gated models), and NVME_DATA / NFS_DATA
-# pointing at the host mounts for the L2a (AIS_MT NVMe) and L2b (NFS-over-RDMA)
+# pointing at the host mounts for the L2a (AIS NVMe) and L2b (NFS-over-RDMA)
 # pools.  GDS_SLAB_DATA is required when GDS_MODE=1.
 #
 # Images: VLLM_IMAGE_REF and LMCACHE_IMAGE_REF are full name:tag refs.
@@ -98,7 +98,7 @@ x-lmcache-env: &lmcache-env
   LMCACHE_NVME_SLOT_SIZE: "${LMCACHE_NVME_SLOT_SIZE:-268435456}"
   LMCACHE_NFS_POOL: "${LMCACHE_NFS_POOL:-1024}"
   AIC_NIXL_USE_DIRECT_IO: "${AIC_NIXL_USE_DIRECT_IO:-true}"
-  AIC_NIXL_BACKEND: "${AIC_NIXL_BACKEND:-AIS_MT}"
+  AIC_NIXL_BACKEND: "${AIC_NIXL_BACKEND:-AIS}"
   LMCACHE_NIXL_POSIX_SLOT_SIZE: "${LMCACHE_NIXL_POSIX_SLOT_SIZE:-16777216}"
   LMCACHE_NIXL_POSIX_POOL: "${LMCACHE_NIXL_POSIX_POOL:-32768}"
   LMCACHE_MAX_GPU_WORKERS: "${LMCACHE_MAX_GPU_WORKERS:-4}"
@@ -265,7 +265,7 @@ x-lmcache-command: &lmcache-command
         --l2-adapter "{\"type\":\"nixl_store\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"${LMCACHE_NIXL_POSIX_DIRECT_IO:-false}\",\"file_size\":\"$$LMCACHE_NIXL_POSIX_SLOT_SIZE\"},\"pool_size\":$$LMCACHE_NIXL_POSIX_POOL$$_L2_EVICT}" \
         $$_COORD_FLAGS
     else
-      # nixl AIS_MT NVMe L2a + POSIX NFS L2b.  Both are file-based nixl_store
+      # nixl AIS NVMe L2a + POSIX NFS L2b.  Both are file-based nixl_store
       # backends, so both backend_params MUST include use_direct_io (LMCache
       # rejects the adapter otherwise); POSIX/NFS uses buffered I/O (false).
       exec lmcache server \
@@ -280,7 +280,7 @@ x-lmcache-command: &lmcache-command
         --max-gpu-workers "$$LMCACHE_MAX_GPU_WORKERS" \
         --worker-reap-timeout-seconds "$$LMCACHE_WORKER_REAP_TIMEOUT" \
         --prometheus-port 9091 \
-        --l2-adapter "{\"type\":\"nixl_store\",\"backend\":\"AIS_MT\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"$$AIC_NIXL_USE_DIRECT_IO\",\"file_size\":\"$$LMCACHE_NVME_SLOT_SIZE\"},\"pool_size\":$$LMCACHE_NVME_POOL}" \
+        --l2-adapter "{\"type\":\"nixl_store\",\"backend\":\"AIS\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"$$AIC_NIXL_USE_DIRECT_IO\",\"file_size\":\"$$LMCACHE_NVME_SLOT_SIZE\"},\"pool_size\":$$LMCACHE_NVME_POOL}" \
         --l2-adapter "{\"type\":\"nixl_store\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nfs/lmcache\",\"use_direct_io\":\"false\"},\"pool_size\":$$LMCACHE_NFS_POOL}" \
         $$_COORD_FLAGS
     fi
@@ -369,7 +369,7 @@ services:
 
   # ---------------------------------------------------------------------------
   # lmcache: standalone LMCache server in MP mode
-  # Selects between DRAM L1 + AIS_MT/NFS L2 (default), GDS NVMe slab L1
+  # Selects between DRAM L1 + AIS/NFS L2 (default), GDS NVMe slab L1
   # (GDS_MODE=1), and native LocalDiskBackend L2 (AIC_L2_BACKEND=local_disk).
   # Behind the `cache` profile so the plain vram baseline can skip it.
   # ---------------------------------------------------------------------------
@@ -429,7 +429,7 @@ services:
       - /dev/kfd
       - /dev/dri
     volumes:
-      # L2a NVMe — AIS_MT pool files (standard mode)
+      # L2a NVMe — AIS pool files (standard mode)
       - ${NVME_DATA:-/mnt/lmcache-nvme}:/data/nvme
       # L2b NFS — POSIX pool files (standard mode)
       - ${NFS_DATA:-/mnt/lmcache-nfs}:/data/nfs
@@ -946,7 +946,7 @@ services:
   #     KV tensors that live in host memory.  Honouring this env var needs
   #     patches/lmcache/10-lmcache-cpu-device-type-optin.patch.
   #
-  # L2 defaults to nixl_posix here (see AIC_L2_BACKEND below).  AIS_MT, the
+  # L2 defaults to nixl_posix here (see AIC_L2_BACKEND below).  AIS, the
   # normal default, is hipFile P2PDMA and cannot initialise without /dev/kfd;
   # the NIXL POSIX plugin uses a CPU staging buffer and needs no GPUDirect, so
   # NIXL itself -- and its Prometheus telemetry exporter on :19090 -- stay in

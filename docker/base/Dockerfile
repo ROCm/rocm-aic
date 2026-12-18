@@ -511,7 +511,8 @@ RUN chmod +x /tmp/nixl-scripts/clone-nixl.sh && \
     rm -rf /tmp/nixl-patches /tmp/nixl-scripts
 
 # NIXL build, mandatory-plugin checks and the nixl-rocm wheel.  The patched
-# checkout has native HIP + the AIS_MT plugin (nixl-rocm-ais-mt.patch).
+# checkout has upstream's AIS plugin (01-nixl-rocm-ais-backend.patch), which
+# -Drocm_path switches on.
 # hadolint ignore=SC3054,SC3030,SC3060
 RUN --mount=type=cache,target=/root/.cache/pip \
     set -eu; \
@@ -523,7 +524,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     export LD_LIBRARY_PATH="${libdir}:${prefix}/lib:/opt/rocnixl-ucx/lib:${LD_LIBRARY_PATH:-}"; \
     meson_args=( \
         -Dwheel_variant=rocm \
-        -Drocm_ais_path=/opt/rocm \
+        -Drocm_path=/opt/rocm \
         -Ducx_path=/opt/rocnixl-ucx \
         -Ddisable_gds_backend=true \
         -Dbuild_tests=false \
@@ -545,11 +546,11 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     fi; \
     plugin_dir="${libdir}/plugins"; \
     if [ ! -d "${plugin_dir}" ]; then plugin_dir="${prefix}/lib/nixl/plugins"; fi; \
-    # AIS_MT (LMCache's l2-adapter backend) is mandatory; its absence means
-    # hipFile was not found at NIXL build time.
-    ais_plugin="$(find build -name libplugin_AIS_MT.so -print -quit)"; \
+    # AIS (LMCache's l2-adapter backend) is mandatory; its absence means HIP
+    # or hipFile was not found under /opt/rocm at NIXL build time.
+    ais_plugin="$(find build -name libplugin_AIS.so -print -quit)"; \
     if [ -z "${ais_plugin}" ]; then \
-        echo "ERROR: libplugin_AIS_MT.so not built (hipFile missing at NIXL build time?)" >&2; exit 1; \
+        echo "ERROR: libplugin_AIS.so not built (HIP or hipFile missing at NIXL build time?)" >&2; exit 1; \
     fi; \
     echo "PASS: ${ais_plugin}"; \
     # The Prometheus telemetry exporter is mandatory too.  NIXL builds it only
@@ -1006,7 +1007,7 @@ ENV PIP_ROOT_USER_ACTION=ignore \
 #     the signal ring of cross-process GPU events, which both images replace
 #     with a producer-side sync (docker/lmcache/rocm_event_ipc_patch.py).
 #   - NIXL is the nixl_rocm wheel rather than the /opt/nixl install, and there
-#     is no UCX: the POSIX and AIS_MT plugins load, the UCX one does not.
+#     is no UCX: the POSIX and AIS plugins load, the UCX one does not.
 # =============================================================================
 FROM runtime-os AS runtime-from-wheels
 

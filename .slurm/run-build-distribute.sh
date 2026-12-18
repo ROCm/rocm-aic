@@ -36,7 +36,7 @@
 # the containerd image store.
 #
 # The image bakes GPU arch(es) into hipFile and the LMCache HIP extension when it
-# compiles them (NIXL AIS_MT is host-only, so arch-independent).  AIC_ROCM_ARCH is a
+# compiles them (NIXL AIS is host-only, so arch-independent).  AIC_ROCM_ARCH is a
 # ';'-separated list; by default it covers every gfx the vLLM ROCm wheel supports,
 # so one image runs on any of them.  Narrow it (e.g. AIC_ROCM_ARCH=gfx942) for a
 # faster, smaller single-arch build.
@@ -102,8 +102,8 @@
 #           from the shared tarballs first if an image is not present)
 #   test    Smoke-test the image on a GPU+NVMe node (loads it there if missing):
 #           checks GPU visibility + arch, vLLM / LMCache / hipFile, ais-check
-#           (HIP+amdgpu AIS support), and the NIXL AIS_MT plugin (hard fail if
-#           AIS_MT or ais-check fail)
+#           (HIP+amdgpu AIS support), and the NIXL AIS plugin (hard fail if
+#           AIS or ais-check fail)
 #   tiny-test  End-to-end serve check on a GPU node: brings up the compose MP
 #           stack (standalone lmcache server + vLLM LMCacheMPConnector) with a tiny
 #           model (Qwen/Qwen2.5-0.5B-Instruct) and asserts one non-empty chat
@@ -251,7 +251,7 @@ _aic_load_env_file "${AIC_ENV_FILE}"
 # --- Defaults ----------------------------------------------------------------
 # Multi-arch by default: every gfx the vLLM ROCm wheel ships kernels for.
 # hipFile + the LMCache HIP extension are compiled for all of these (cmake and
-# PYTORCH_ROCM_ARCH both accept ';'-lists); NIXL AIS_MT is host-only, so arch-
+# PYTORCH_ROCM_ARCH both accept ';'-lists); NIXL AIS is host-only, so arch-
 # independent.  NOTE: the RDNA entries (gfx11xx/gfx12xx) have no NVMe-DMA /
 # Infinity-Storage hardware -- if hipFile fails to build for them, narrow this
 # to the CDNA set "gfx90a;gfx942;gfx950".  Override via AIC_ROCM_ARCH.
@@ -321,7 +321,7 @@ AIC_EMULATE_MP_L1_GB="${AIC_EMULATE_MP_L1_GB:-4}"
 # nixl_posix keeps NIXL itself in the path (its POSIX plugin uses a CPU staging
 # buffer and needs no GPUDirect), which is also what makes the NIXL telemetry
 # exporter exist to scrape.  local_disk is the NIXL-free fallback -- a real L2
-# via LMCache's native LocalDiskBackend.  AIS_MT is not an option here: it is
+# via LMCache's native LocalDiskBackend.  AIS is not an option here: it is
 # hipFile P2PDMA and cannot initialise without /dev/kfd.
 AIC_EMULATE_MP_L2_BACKEND="${AIC_EMULATE_MP_L2_BACKEND:-nixl_posix}"
 AIC_EMULATE_MP_DATA="${AIC_EMULATE_MP_DATA:-/tmp/aic-emulate-mp}"
@@ -1989,7 +1989,7 @@ ${remote_script}"
 # --- test: smoke-test the image on a GPU+NVMe node ---------------------------
 # Loads the image on the node if absent, then runs a container that verifies GPU
 # visibility/arch and that the key stack components import/resolve, that AIS is
-# usable (ais-check: HIP runtime + amdgpu driver), and that the NIXL AIS_MT
+# usable (ais-check: HIP runtime + amdgpu driver), and that the NIXL AIS
 # plugin is present.  No HF token or model download -- this validates the *image*
 # (and the node's AIS runtime support), not an end-to-end serve.
 cmd_test() {
@@ -2125,15 +2125,15 @@ else
     note "FAIL ais-check not found on PATH (image build problem)"; fail=1
 fi
 
-# NIXL plugins, incl. the AIS_MT (hipFile) backend (mandatory).
+# NIXL plugins, incl. the AIS (hipFile) backend (mandatory).
 plug="${NIXL_PLUGIN_DIR:-/opt/nixl/lib/x86_64-linux-gnu/plugins}"
 if [ -d "${plug}" ]; then
     note "OK   NIXL plugins: $(printf '%s ' "${plug}"/*)"
-    shopt -s nullglob nocaseglob; ais_mt=("${plug}"/*ais_mt*); shopt -u nocaseglob
-    if [ "${#ais_mt[@]}" -gt 0 ]; then
-        note "OK   AIS_MT plugin: ${ais_mt[*]}"
+    shopt -s nullglob; ais=("${plug}"/libplugin_AIS.*)
+    if [ "${#ais[@]}" -gt 0 ]; then
+        note "OK   AIS plugin: ${ais[*]}"
     else
-        note "FAIL no AIS_MT plugin in ${plug}"; fail=1
+        note "FAIL no AIS plugin in ${plug}"; fail=1
     fi
 else
     note "FAIL NIXL plugin dir missing: ${plug}"; fail=1
@@ -2376,7 +2376,7 @@ export VLM_ATTENTION_BACKEND=TRITON_ATTN
 export VLM_KV_CACHE_DTYPE=auto
 export LMCACHE_L1_SIZE_GB=4
 # DRAM-only L1, no L2 tier: the minimal MP config -- robust on a node with only
-# /tmp (AIS_MT/GDS and file-based L2 need a real NVMe/GDS volume). tiny-test only
+# /tmp (AIS/GDS and file-based L2 need a real NVMe/GDS volume). tiny-test only
 # needs to prove the LMCacheMPConnector round-trip + serve works end-to-end.
 export AIC_L2_BACKEND=none
 export VLLM_IPC_MODE=service:lmcache

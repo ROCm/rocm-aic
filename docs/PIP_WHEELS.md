@@ -63,7 +63,7 @@ These are **not** manylinux wheels:
 - Without UCX (`libucp.so.0`, `libucs.so.0`) on the loader path, creating an
   agent with the default configuration fails with `NIXL_ERR_NOT_FOUND`,
   because `backends` defaults to `["UCX"]`. Pass
-  `nixl_agent_config(backends=[])` and create the POSIX or AIS_MT backend
+  `nixl_agent_config(backends=[])` and create the POSIX or AIS backend
   explicitly.
 - If creating an agent fails with `NIXL_TELEMETRY_EXPORTER=prometheus`, the
   wheel predates a packaging fix. Reinstall it with
@@ -94,7 +94,7 @@ To build from wheels you already have (the run artifact of a PR, or `make wheels
 make build-from-wheels WHEELS_RELEASE= AIC_WHEELS_SRC=$PWD/wheels-out
 ```
 
-Unlike the source-built image, it has no UCX: NIXL's POSIX and AIS_MT backends
+Unlike the source-built image, it has no UCX: NIXL's POSIX and AIS backends
 load, the UCX backend does not.
 
 ## Building the wheels yourself

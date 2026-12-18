@@ -87,7 +87,7 @@ make dist-build                # -> rocm-aic:10.2-latest
 `--build-arg VLLM_TARGET_DEVICE=empty`:
 
 - the `emulate` stage stops after vLLM + the plugin — no LMCache HIP extension,
-  no NIXL/AIS_MT, no hsa-snoop;
+  no NIXL/AIS, no hsa-snoop;
 - `VLLM_TARGET_DEVICE=empty` is upstream vLLM's no-extension build, so vLLM
   compiles no HIP kernels;
 - the vLLM stage needs aic-base (git, PyTorch), so the same job builds
@@ -469,7 +469,7 @@ so the full pool is resident in `lmcache-emulator`'s `/dev/shm` from startup
 emulated admission cliff, which is usually what you want to control anyway.
 `make emulate-mp-test` defaults to 8 GiB (`AIC_EMULATE_MP_KV_BYTES`).
 
-`AIC_L2_BACKEND` defaults to **`nixl_posix`** for this profile. The usual AIS_MT
+`AIC_L2_BACKEND` defaults to **`nixl_posix`** for this profile. The usual AIS
 NVMe adapter is hipFile P2PDMA and cannot initialise without `/dev/kfd`, but
 NIXL's POSIX plugin uses a CPU staging buffer and needs no GPUDirect — so NIXL
 itself stays in the path, and with it the telemetry exporter on `:19090`.

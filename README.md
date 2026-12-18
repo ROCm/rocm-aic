@@ -55,7 +55,7 @@ under workloads that reflect real-world use.
 | AITER | `ROCm/aiter` (source build) | `v0.1.32` |
 | FlashAttention | `Dao-AILab/flash-attention` (source build) | `4a948e9c` |
 | LMCache | `LMCache/LMCache` (upstream) | `v0.5.9` + 6 AMD patches |
-| NIXL | `ai-dynamo/nixl` (upstream) | `v1.6.0` + `nixl-rocm-ais-mt.patch` |
+| NIXL | `ai-dynamo/nixl` (upstream) | `v1.6.0` + `01-nixl-rocm-ais-backend.patch` |
 | HSA Snoop | `sbates130272/hsa-snoop` (source build) | `v1.10.1` |
 
 `aic-vllm` installs the LMCache wheel without the wheel's requirements, and
