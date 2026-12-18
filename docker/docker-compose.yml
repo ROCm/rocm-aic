@@ -315,9 +315,9 @@ services:
       dockerfile: docker/kvbench/Dockerfile
       args:
         KVBENCH_GIT_URL: ${KVBENCH_GIT_URL:-https://github.com/wvaske/llm-kv-passthrough.git}
-        KVBENCH_REF: ${KVBENCH_REF:-177cf4e7c46ece8e03a701f89b60cd3a329f45fd}
+        KVBENCH_REF: ${KVBENCH_REF:-4502c29b8276a14ea08a7ab627648d31e687174c}
         KVBENCH_LMCACHE_VERSION: ${KVBENCH_LMCACHE_VERSION:-0.5.6}
-    image: ${KVBENCH_IMAGE_REF:-aic-kvbench:177cf4e}
+    image: ${KVBENCH_IMAGE_REF:-aic-kvbench:4502c29}
     container_name: ${AIC_STACK:-aic}-kvbench
     networks:
       aic-network:

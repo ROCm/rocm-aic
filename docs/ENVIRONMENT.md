@@ -88,7 +88,7 @@ keeps equal to bake's.
 | `VLLM_IMAGE_REF` | `aic-vllm:latest` | `docker/docker-compose.yml` | Full `name:tag` of the vLLM image compose starts. `make` exports the version-tagged ref bake resolves; the default is the `:latest` alias a local bake adds |
 | `LMCACHE_IMAGE_REF` | `aic-lmcache:latest` | `docker/docker-compose.yml` | Full `name:tag` of the LMCache image compose starts; resolved the same way as `VLLM_IMAGE_REF` |
 | `HSA_SNOOP_IMAGE` | `aic-hsa-snoop:latest` | `docker/docker-compose.yml` | Full `name:tag` of the hsa-snoop image compose starts |
-| `KVBENCH_IMAGE_REF` | `aic-kvbench:177cf4e` | `docker/docker-compose.yml` | Full `name:tag` of the KVBench image; bake tags it `aic-kvbench:<KVBENCH_IMAGE_TAG>` |
+| `KVBENCH_IMAGE_REF` | `aic-kvbench:4502c29` | `docker/docker-compose.yml` | Full `name:tag` of the KVBench image; bake tags it `aic-kvbench:<KVBENCH_IMAGE_TAG>` |
 | `KVBENCH_IMAGE_TAG` | `substr(KVBENCH_REF, 0, 7)` | `docker/docker-bake.hcl` | Tag of the KVBench image, the short `KVBENCH_REF` |
 | `AIC_VLLM_IMAGE` | `aic-vllm:${_aic_tag:-latest}` | `.slurm/run-build-distribute.sh` | Slurm scripts: `name:tag` of the vLLM image to build, store and run. The tag is the one bake derives |
 | `AIC_LMCACHE_IMAGE` | `aic-lmcache:${_aic_tag:-latest}` | `.slurm/run-build-distribute.sh` | Slurm scripts: `name:tag` of the LMCache image |
@@ -137,7 +137,7 @@ keeps equal to bake's.
 | `TRITON_REF` | `release/internal/3.8.x` | `docker/docker-bake.hcl` | Triton ref source-built into the base image |
 | `NVME_EXPORTER_VERSION` | `3.0.0` | `docker/docker-bake.hcl` | `nvme_exporter` release packaged into the NVMe exporter image |
 | `RDMA_EXPORTER_VERSION` | `0.7.5` | `docker/docker-bake.hcl` | `rdma_exporter` release packaged into the RDMA exporter image |
-| `KVBENCH_REF` | `177cf4e7c46ece8e03a701f89b60cd3a329f45fd` | `docker/docker-bake.hcl` | KVBench commit |
+| `KVBENCH_REF` | `4502c29b8276a14ea08a7ab627648d31e687174c` | `docker/docker-bake.hcl` | KVBench commit |
 | `KVBENCH_LMCACHE_VERSION` | `0.5.6` | `docker/docker-bake.hcl` | LMCache release (from `PyPI`) installed into the KVBench image. Not `LMCACHE_REF`: KVBench pins its own compatible range |
 | `AIPERF_VERSION` | `0.13.0` | `docker/docker-bake.hcl` | `aiperf` release installed into the `aic-client` image, in its own virtualenv; `latest` takes whatever `PyPI` serves on the day of the build |
 | `AGENTX_HARNESS_VERSION` | `1.0.14` | `docker/docker-bake.hcl` | `agentx-harness` release installed into the `aic-client` image, in its own virtualenv, as `agentx`. The client the published AgentX results are produced with; it bundles its own `aiperf`, which alone defines the `agentx` scenario |

@@ -102,7 +102,7 @@ variable "TRITON_GIT_URL"      { default = "https://github.com/ROCm/triton.git" 
 variable "NVME_EXPORTER_VERSION" { default = "3.0.0" }
 variable "RDMA_EXPORTER_VERSION" { default = "0.7.5" }
 variable "KVBENCH_GIT_URL"       { default = "https://github.com/wvaske/llm-kv-passthrough.git" }
-variable "KVBENCH_REF"           { default = "177cf4e7c46ece8e03a701f89b60cd3a329f45fd" }
+variable "KVBENCH_REF"           { default = "4502c29b8276a14ea08a7ab627648d31e687174c" }
 variable "KVBENCH_IMAGE_TAG"     { default = substr(KVBENCH_REF, 0, 7) }
 # PyPI version, not a git ref: kvbench's [lmcache] extra is `~=0.5.1` and 0.5.7
 # removed lmcache.v1.cache_engine, so this does not follow LMCACHE_REF.
