@@ -91,7 +91,7 @@ keeps equal to bake's.
 | `KVBENCH_IMAGE_REF` | `aic-kvbench:4502c29` | `docker/docker-compose.yml` | Full `name:tag` of the KVBench image; bake tags it `aic-kvbench:<KVBENCH_IMAGE_TAG>` |
 | `KVBENCH_IMAGE_TAG` | `substr(KVBENCH_REF, 0, 7)` | `docker/docker-bake.hcl` | Tag of the KVBench image, the short `KVBENCH_REF` |
 | `AIC_VLLM_IMAGE` | `aic-vllm:${_aic_tag:-latest}` | `.slurm/run-build-distribute.sh` | Slurm scripts: `name:tag` of the vLLM image to build, store and run. The tag is the one bake derives |
-| `AIC_LMCACHE_IMAGE` | `aic-lmcache:${_aic_tag:-latest}` | `.slurm/run-build-distribute.sh` | Slurm scripts: `name:tag` of the LMCache image |
+| `AIC_LMCACHE_IMAGE` | `aic-lmcache:${_aic_tag:-latest}`; `${AIC_IMAGE/aic-vllm/aic-lmcache}` (`.slurm/test-nightly-wheels.sbatch`) | `.slurm/run-build-distribute.sh` | Slurm scripts: `name:tag` of the LMCache image |
 | `AIC_HSA_SNOOP_IMAGE` | `aic-hsa-snoop:latest` | `.slurm/run-build-distribute.sh` | Slurm scripts: `name:tag` of the hsa-snoop image built by `build-exporters` and loaded by the cliff job |
 | `AIC_BASE_IMAGE` | `aic-base:${IMAGE_TAG:-latest}` | `.slurm/run-build-distribute.sh` | Slurm scripts: `name:tag` the `bake` command stores the base image under |
 | `AIC_IMAGE` | `${AIC_IMAGE_NAME:-rocm-aic}:${_aic_tag:-latest}`; `rocm-aic:latest` (`monitoring/monitoring-lib.sh`) | `.slurm/run-build-distribute.sh` | Slurm scripts: a complete `name:tag` for the single-image paths, used verbatim; wins over `AIC_IMAGE_NAME`. The monitoring library runs its Prometheus queries from it |

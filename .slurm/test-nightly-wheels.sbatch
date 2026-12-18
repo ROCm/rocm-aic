@@ -34,6 +34,8 @@
 # Overridable env:
 #   NIGHTLY_TAG       rolling release tag to pull wheels from (default: nightly)
 #   AIC_IMAGE         vllm+base image to load for the ROCm/PyTorch runtime
+#   AIC_LMCACHE_IMAGE lmcache image the MP test and tier benchmark start their
+#                     LMCache server in (default: AIC_IMAGE's aic-lmcache twin)
 #   AIC_IMAGE_DIR     directory holding the build artifacts, tarballs or .refs
 #                     (default: shared NFS images/)
 #   VLLM_MODEL        small model for engine-init test (must be in HF_HOME)
@@ -51,7 +53,9 @@ mkdir -p "${LOGDIR}"
 exec >>"${LOGDIR}/wheel-test.out" 2>&1
 # The submitter's pass/fail signal: SPUR's sacct state and exit code are not
 # reliable, and a job killed before this point leaves no file at all.
-trap 'echo "$?" > "${LOGDIR}/wheel-test.exit"' EXIT
+# ... and the LMCache sidecar container, once there is one, goes with the job.
+LMC_SIDECAR=""
+trap 'echo "$?" > "${LOGDIR}/wheel-test.exit"; [[ -z "${LMC_SIDECAR}" ]] || docker rm -f "${LMC_SIDECAR}" >/dev/null 2>&1' EXIT
 
 log() { printf '[wheel-test] %s\n' "$*"; }
 die() { printf '[wheel-test] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -119,6 +123,25 @@ elif [[ -z "${_have}" ]]; then
     fi
 fi
 
+# The LMCache server of the MP test and the tier benchmark runs from the
+# aic-lmcache image, as it does in production: aic-vllm installs the lmcache
+# wheel with the LMCache client's requirements only, and `lmcache server`
+# cannot start on those.  One build gives both images the same tag.
+NEED_LMCACHE_SERVER=0
+if [[ -n "${VLLM_MODEL}" && ( "${SKIP_MP_TEST:-0}" != "1" || "${SKIP_TIER_BENCH:-0}" != "1" ) ]]; then
+    NEED_LMCACHE_SERVER=1
+    AIC_LMCACHE_IMAGE="${AIC_LMCACHE_IMAGE:-${AIC_IMAGE/aic-vllm/aic-lmcache}}"
+    [[ "${AIC_LMCACHE_IMAGE}" != "${AIC_IMAGE}" ]] \
+        || die "cannot derive the lmcache image from ${AIC_IMAGE}; set AIC_LMCACHE_IMAGE"
+    if [[ -z "${_have}" || -z "$(docker images -q "${AIC_LMCACHE_IMAGE}" 2>/dev/null)" ]]; then
+        _lart="$(aic_image_artifact "${AIC_IMAGE_DIR}" 'aic-lmcache-*')" \
+            || die "image ${AIC_LMCACHE_IMAGE} not loaded and no aic-lmcache build artifact under ${AIC_IMAGE_DIR}"
+        aic_image_fetch wheel-test "${AIC_LMCACHE_IMAGE}" "${_lart}" \
+            || die "could not fetch ${AIC_LMCACHE_IMAGE}"
+    fi
+    log "lmcache img : ${AIC_LMCACHE_IMAGE}"
+fi
+
 # ---------------------------------------------------------------------------
 # Locate the wheel directory.  Compute nodes have no GitHub API access, so
 # wheels must be pre-downloaded on the head node and supplied via WHEEL_DIR.
@@ -131,6 +154,51 @@ WHEEL_COUNT="$(ls "${WHEEL_DIR}"/*.whl 2>/dev/null | wc -l)"
 [[ "${WHEEL_COUNT}" -gt 0 ]] || die "no .whl files found in ${WHEEL_DIR}"
 log "wheels in ${WHEEL_DIR} (${WHEEL_COUNT}):"
 for w in "${WHEEL_DIR}"/*.whl; do log "  $(basename "${w}") ($(du -sh "${w}" | cut -f1))"; done
+
+# ---------------------------------------------------------------------------
+# The LMCache server side: runs in the aic-lmcache image, in a container the
+# test container shares its network, IPC and PID namespaces with (what compose
+# does for the vllm service).  It installs the lmcache and nixl wheels under
+# test into a venv, then starts one `lmcache server` per request file the inner
+# script drops in /lmc-ctl: the log file, then the server's arguments, each
+# NUL-terminated.
+# ---------------------------------------------------------------------------
+SIDECAR_SCRIPT="${LOGDIR}/lmcache-sidecar.sh"
+cat >"${SIDECAR_SCRIPT}" <<'SIDECAR'
+#!/bin/bash
+set -uo pipefail
+_fail() { printf '%s\n' "$*" > /lmc-ctl/failed; exit 1; }
+python3 -m venv --system-site-packages /tmp/wheel-test-venv || _fail "venv"
+source /tmp/wheel-test-venv/bin/activate
+# As in the test container: the image's own NIXL would shadow the wheel.
+_drop_nixl() {
+    local IFS=: p; local -a keep=()
+    for p in $1; do [[ "${p}" == /opt/nixl/* ]] || keep+=("${p}"); done
+    printf '%s' "${keep[*]}"
+}
+export PYTHONPATH="$(_drop_nixl "${PYTHONPATH:-}")"
+export LD_LIBRARY_PATH="$(_drop_nixl "${LD_LIBRARY_PATH:-}")"
+unset NIXL_PLUGIN_DIR
+pip install --quiet --no-index --no-deps --ignore-installed \
+    /wheels/lmcache-*.whl /wheels/nixl_rocm-*.whl || _fail "pip install"
+python3 -c "
+import importlib.util, sys
+bad = [m for m in ('lmcache', 'nixl_rocm')
+       if not importlib.util.find_spec(m).origin.startswith(sys.prefix + '/')]
+assert not bad, f'imported from the image, not the wheels: {bad}'
+" || _fail "the wheels do not shadow the image"
+: > /lmc-ctl/ready
+while [[ ! -e /lmc-ctl/stop ]]; do
+    if [[ -e /lmc-ctl/request ]]; then
+        mapfile -d '' -t _req < /lmc-ctl/request
+        rm -f /lmc-ctl/request
+        lmcache server "${_req[@]:1}" >>"${_req[0]}" 2>&1 &
+        echo "$!" > /lmc-ctl/pid.tmp && mv /lmc-ctl/pid.tmp /lmc-ctl/pid
+    fi
+    sleep 0.2
+done
+SIDECAR
+chmod +x "${SIDECAR_SCRIPT}"
 
 # ---------------------------------------------------------------------------
 # The test script that runs inside the container.
@@ -156,6 +224,31 @@ check() {
         sed 's/^/           /' /tmp/_ck
         fail=1
     fi
+}
+# `lmcache server` runs in the aic-lmcache sidecar container: this image has
+# the LMCache client's requirements only.  The sidecar shares this container's
+# network, IPC and PID namespaces, so the server is on localhost and its pid
+# can be signalled from here.
+lmc_server() {  # $1 = log file, rest = `lmcache server` arguments; prints the pid
+    local log="$1" _k; shift
+    rm -f /lmc-ctl/pid
+    printf '%s\0' "${log}" "$@" > /lmc-ctl/request.tmp \
+        && mv /lmc-ctl/request.tmp /lmc-ctl/request || return 1
+    for _k in $(seq 1 100); do
+        [[ -s /lmc-ctl/pid ]] && { cat /lmc-ctl/pid; return 0; }
+        sleep 0.1
+    done
+    return 1
+}
+lmc_server_stop() {  # $1 = pid from lmc_server; not a child of this shell
+    local _k
+    [[ -n "${1:-}" ]] || return 0
+    kill "$1" 2>/dev/null || return 0
+    for _k in $(seq 1 60); do
+        kill -0 "$1" 2>/dev/null || return 0
+        sleep 0.5
+    done
+    kill -9 "$1" 2>/dev/null || true
 }
 
 note "host: $(hostname) arch: $(uname -m)"
@@ -197,7 +290,8 @@ note "installing nightly wheels from /wheels/..."
 # strings, so a plain install reports "already satisfied" and tests the image
 # instead of the wheels.  --ignore-installed puts them in the venv regardless;
 # --no-deps --no-index because the image supplies the dependencies and the
-# compute node has no index to reach.
+# compute node has no index to reach.  For lmcache those are the client's
+# only: the server runs in the aic-lmcache sidecar (lmc_server above).
 pip install --quiet --no-index --no-deps --ignore-installed /wheels/*.whl \
     || { note "FAIL pip install"; fail=1; }
 check "wheels shadow the image" python3 -c "
@@ -287,8 +381,8 @@ if [[ "${SKIP_MP_TEST:-0}" != "1" && -n "${VLLM_MODEL:-}" ]]; then
     [[ -n "${snap}" ]] && model="${snap}"
     note "MP test: lmcache server + vLLM LMCacheMPConnector (model=${model})"
 
-    # Start lmcache server in background.
-    lmcache server \
+    # Start lmcache server in the sidecar.
+    LMCACHE_PID="$(lmc_server "${LOGS}/lmcache-mp.log" \
         --no-separate-object-groups \
         --transport zmq \
         --host 0.0.0.0 \
@@ -297,10 +391,12 @@ if [[ "${SKIP_MP_TEST:-0}" != "1" && -n "${VLLM_MODEL:-}" ]]; then
         --l1-size-gb 2 \
         --eviction-policy LRU \
         --max-gpu-workers 1 \
-        --worker-reap-timeout-seconds 60 \
-        >"${LOGS}/lmcache-mp.log" 2>&1 &
-    LMCACHE_PID=$!
-    note "  lmcache server pid=${LMCACHE_PID}"
+        --worker-reap-timeout-seconds 60)" || LMCACHE_PID=""
+    if [[ -n "${LMCACHE_PID}" ]]; then
+        note "  lmcache server pid=${LMCACHE_PID}"
+    else
+        note "  the lmcache sidecar did not start a server"
+    fi
 
     # Wait for lmcache: TCP connect to the ZMQ port (same as the compose healthcheck).
     _lmc_ready=0
@@ -313,7 +409,7 @@ if [[ "${SKIP_MP_TEST:-0}" != "1" && -n "${VLLM_MODEL:-}" ]]; then
     if [[ "${_lmc_ready}" -ne 1 ]]; then
         note "FAIL lmcache server never became healthy"
         cat "${LOGS}/lmcache-mp.log" | sed 's/^/           /' || true
-        kill "${LMCACHE_PID}" 2>/dev/null || true
+        lmc_server_stop "${LMCACHE_PID}"
         fail=1
     else
         note "  lmcache server healthy"
@@ -363,8 +459,7 @@ print('MP completion OK:', resp['choices'][0]['text'][:40])
         wait "${VLLM_PID}" 2>/dev/null || true
     fi
 
-    kill "${LMCACHE_PID}" 2>/dev/null || true
-    wait "${LMCACHE_PID}" 2>/dev/null || true
+    lmc_server_stop "${LMCACHE_PID}"
 fi
 
 # ---------------------------------------------------------------------------
@@ -784,15 +879,13 @@ PYEOF
         # L2 disk backend: fs_native adapter with base_path on node-local /hostdisk.
         # --l2-adapter JSON is the correct MP-server API for filesystem L2;
         # LMCACHE_CONFIG_FILE is for the vLLM connector client side, not the server.
-        lmcache server \
+        lmc_server "${LOGS}/lmcache-tier.log" \
             --no-separate-object-groups \
             --transport zmq \
             --host 0.0.0.0 --port "${T_LMC_PORT}" --http-port 8082 --prometheus-port 9093 \
             --l1-size-gb 128 --eviction-policy LRU --max-gpu-workers 1 \
             --worker-reap-timeout-seconds 30 \
-            --l2-adapter "{\"type\":\"fs_native\",\"base_path\":\"${T_L2_DIR}\"}" \
-            >>"${LOGS}/lmcache-tier.log" 2>&1 &
-        echo $!
+            --l2-adapter "{\"type\":\"fs_native\",\"base_path\":\"${T_L2_DIR}\"}"
     }
 
     # Start vLLM with MP connector.
@@ -912,7 +1005,7 @@ PYEOF
         fi
     fi
 
-    kill "${LMC_PID}" 2>/dev/null || true; wait "${LMC_PID}" 2>/dev/null || true
+    lmc_server_stop "${LMC_PID}"
 
     [[ "${_tier_ok}" -eq 1 ]] && note "tier bench: all phases complete" || note "tier bench: one or more phases FAILED"
 fi
@@ -941,6 +1034,51 @@ export AIC_SPUR_CLUSTER="${AIC_SPUR_CLUSTER:-1}"
 source "${REPO}/monitoring/monitoring-lib.sh"
 aic_resolve_gpu_visibility \
     || die "could not resolve the GPU allocation (refusing to default to GPU 0)"
+# The test container's namespaces: its own, or the LMCache sidecar's.
+NS_ARGS=(--ipc shareable --shm-size 32g)
+if [[ "${NEED_LMCACHE_SERVER}" == 1 ]]; then
+    # Requests and pids pass through this directory; node-local, like the logs.
+    HOST_CTL_DIR="/tmp/wheel-test-lmc-ctl-${SLURM_JOB_ID:-manual}"
+    mkdir -p "${HOST_CTL_DIR}"
+    rm -f "${HOST_CTL_DIR}"/{ready,failed,stop,request,request.tmp,pid,pid.tmp}
+    LMC_SIDECAR="aic-wheel-test-lmcache-${SLURM_JOB_ID:-manual-$$}"
+    log "starting the lmcache sidecar ${LMC_SIDECAR} (${AIC_LMCACHE_IMAGE})..."
+    docker run -d --name "${LMC_SIDECAR}" \
+        --device=/dev/kfd --device=/dev/dri \
+        --security-opt seccomp=unconfined \
+        --group-add video \
+        --cap-add SYS_PTRACE \
+        --cap-add IPC_LOCK \
+        --ulimit nofile=1048576:1048576 \
+        --ulimit memlock=-1:-1 \
+        --ipc shareable \
+        --shm-size 32g \
+        -e ROCR_VISIBLE_DEVICES="${AIC_ROCR_VISIBLE}" \
+        -e HIP_VISIBLE_DEVICES="${AIC_HIP_VISIBLE}" \
+        -e CUDA_VISIBLE_DEVICES="${AIC_HIP_VISIBLE}" \
+        -v "${WHEEL_DIR}":/wheels:ro \
+        -v "${SIDECAR_SCRIPT}":/lmcache-sidecar.sh:ro \
+        -v "${HOST_L2_DIR}":/hostdisk \
+        -v "${HOST_LOG_DIR}":/joblogs \
+        -v "${HOST_CTL_DIR}":/lmc-ctl \
+        --entrypoint bash \
+        "${AIC_LMCACHE_IMAGE}" \
+        /lmcache-sidecar.sh >/dev/null \
+        || die "could not start the lmcache sidecar"
+    _sidecar_up=0
+    for _i in $(seq 1 120); do
+        [[ -e "${HOST_CTL_DIR}/ready" ]] && { _sidecar_up=1; break; }
+        [[ ! -e "${HOST_CTL_DIR}/failed" ]] || break
+        [[ -n "$(docker ps -q -f "name=^${LMC_SIDECAR}$")" ]] || break
+        sleep 1
+    done
+    if [[ "${_sidecar_up}" -ne 1 ]]; then
+        docker logs "${LMC_SIDECAR}" 2>&1 | tail -40
+        die "the lmcache sidecar never became ready: $(cat "${HOST_CTL_DIR}/failed" 2>/dev/null || echo 'no reason recorded')"
+    fi
+    NS_ARGS=(--ipc "container:${LMC_SIDECAR}" --pid "container:${LMC_SIDECAR}"
+             --network "container:${LMC_SIDECAR}" -v "${HOST_CTL_DIR}":/lmc-ctl)
+fi
 docker run --rm \
     --device=/dev/kfd --device=/dev/dri \
     --security-opt seccomp=unconfined \
@@ -949,8 +1087,7 @@ docker run --rm \
     --cap-add IPC_LOCK \
     --ulimit nofile=1048576:1048576 \
     --ulimit memlock=-1:-1 \
-    --ipc shareable \
-    --shm-size 32g \
+    "${NS_ARGS[@]}" \
     -e ROCR_VISIBLE_DEVICES="${AIC_ROCR_VISIBLE}" \
     -e HIP_VISIBLE_DEVICES="${AIC_HIP_VISIBLE}" \
     -e CUDA_VISIBLE_DEVICES="${AIC_HIP_VISIBLE}" \
