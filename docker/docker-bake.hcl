@@ -56,12 +56,12 @@ variable "LLM_EMU_REF"       { default = "b71c602" }
 variable "AITER_REF"         { default = "v0.1.29.post1" }
 variable "FLASH_ATTN_REF"    { default = "0e60e394" }
 variable "LMCACHE_REF"       { default = "v0.5.8" }
-variable "NIXL_REF"          { default = "v1.5.2" }
+variable "NIXL_REF"          { default = "v1.6.0" }
 # cupy-rocm-7-0 on both ends of the HIP IPC path (aic-lmcache and aic-vllm).
 variable "CUPY_VERSION"      { default = "14.2.0" }
-# UCX is NIXL's transport.  v1.22.0 is the latest stable release; upstream NIXL
-# v1.5.2 CI builds against the pre-release v1.23.x branch.
-variable "UCX_REF"           { default = "v1.22.0" }
+# UCX is NIXL's transport.  v1.23.0 is the latest stable release, from the
+# v1.23.x branch upstream NIXL v1.6.0 CI builds against.
+variable "UCX_REF"           { default = "v1.23.0" }
 # Not below v1.7.0: earlier releases stall their ring poller under --mem-snoop
 # and cannot read the queue rings of a ROCm 10.2 process.
 variable "HSA_SNOOP_REF"     { default = "v1.10.1" }

@@ -553,8 +553,13 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     fi; \
     echo "PASS: ${ais_plugin}"; \
     # The Prometheus telemetry exporter is mandatory too.  NIXL builds it only
-    # when its prometheus-cpp CMake subproject resolves.
+    # when its prometheus-cpp CMake subproject resolves.  Since v1.6.0 the
+    # exporter NIXL_TELEMETRY_EXPORTER=prometheus loads is the multi-process
+    # one, prometheus_mp; the single-process plugin of that name is gone.
     prom_plugin="$(find build -name libtelemetry_exporter_prometheus.so -print -quit)"; \
+    if [ -z "${prom_plugin}" ]; then \
+        prom_plugin="$(find build -name libtelemetry_exporter_prometheus_mp.so -print -quit)"; \
+    fi; \
     if [ -z "${prom_plugin}" ]; then \
         echo "ERROR: prometheus telemetry exporter plugin NOT built (prometheus-cpp subproject unavailable at NIXL build time); this build is not permitted without it" >&2; exit 1; \
     fi; \
@@ -562,7 +567,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     # The plugin loads the prometheus-cpp/civetweb shared libs of the CMake
     # subproject at runtime.  NIXL refs whose `ninja install` leaves them in the
     # build tree need them copied to a dir on the runtime LD_LIBRARY_PATH
-    # (v1.5.2 installs them itself, as libcore/libpull).
+    # (v1.5.2 and v1.6.0 install them themselves, as libcore/libpull).
     install -Dm0755 "${prom_plugin}" "${plugin_dir}/$(basename "${prom_plugin}")"; \
     find build \( -name 'libprometheus-cpp*.so*' -o -name 'libcivetweb*.so*' \) \
         -exec install -Dm0755 -t "${libdir}" {} +; \

@@ -366,9 +366,10 @@ metrics use `job="lmcache_coordinator"`.
 
 ### `nixl` — NIXL native telemetry (`:19090`)
 
-NIXL's Prometheus-cpp exporter. Metrics are tagged with `agent_name`
-(the NIXL agent UUID) and `hostname`. Only one worker wins the port
-under LMCache MP mode.
+NIXL's Prometheus exporter. Metrics are tagged with `agent_name`
+(the NIXL agent UUID) and `hostname`. Since NIXL v1.6.0 this is the
+multi-process exporter: one process owns the port and serves the
+metrics of every NIXL process that shares its `/dev/shm`.
 
 | Metric | Type | Description |
 | --- | --- | --- |

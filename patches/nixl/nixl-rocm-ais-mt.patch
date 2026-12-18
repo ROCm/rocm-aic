@@ -5,9 +5,12 @@
 # Derived from sbates130272/nixl @ feat/amd-ais-mt (commits 70aa274 "plugins:
 # add ROCM_AIS and AIS_MT" + 409e486 "build: detect HIP independently of CUDA"),
 # reduced to the AIS_MT-only footprint: upstream's CUDA GDS_MT plugin is left
-# untouched where upstream keeps it (src/plugins/gds_mt) rather than relocated
-# under src/plugins/mt/gds. Decoupling from GDS_MT keeps this patch stable across
-# upstream churn -- it applies cleanly on both NIXL v1.4.0 and v1.4.1.
+# untouched where upstream keeps it (src/plugins/cuda_gds since v1.6.0) rather
+# than relocated under src/plugins/mt/gds. Decoupling from GDS_MT keeps this
+# patch stable across upstream churn.
+#
+# Rebased onto NIXL v1.6.0, which removed nixl::queryFileInfoList(): queryMem
+# now calls queryFileInfoFromDescList(), as upstream's own file backends do.
 #
 # Scope: meson HIP detection + AIS_MT registration + the new
 # src/plugins/mt/{ais,common} tree only. The GDS_MT relocation, and the
@@ -19,25 +22,25 @@
 #
 # To regenerate on a NIXL bump: clone the new tag, `git apply` this patch, and
 # if it fails, re-derive it -- add the AIS_MT block + subdir('mt') beside the
-# upstream GDS_MT block in src/plugins/meson.build (leave subdir('gds_mt')
+# upstream GDS/GDS_MT block in src/plugins/meson.build (leave subdir('cuda_gds')
 # intact), keep src/plugins/mt/{ais,common} (no mt/gds), then
 #   git diff --cached --no-renames -- meson.build meson_options.txt \
 #     src/plugins/meson.build src/plugins/mt
 #
 diff --git a/meson.build b/meson.build
-index 0b9c7d0..10ba75f 100644
+index d1e11d1..babaaeb 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -29,7 +29,7 @@ if enable_plugins_opt != '' and disable_plugins_opt != ''
      error('Cannot specify both enable_plugins and disable_plugins options')
  endif
  
--all_plugins = ['UCX', 'LIBFABRIC', 'POSIX', 'OBJ', 'GDS', 'GDS_MT', 'MOONCAKE', 'HF3FS', 'GUSLI', 'GPUNETIO', 'UCCL', 'AZURE_BLOB', 'INFINIA', 'TELEMETRY_DOCA']
-+all_plugins = ['UCX', 'LIBFABRIC', 'POSIX', 'OBJ', 'GDS', 'GDS_MT', 'AIS_MT', 'MOONCAKE', 'HF3FS', 'GUSLI', 'GPUNETIO', 'UCCL', 'AZURE_BLOB', 'INFINIA', 'TELEMETRY_DOCA']
+-all_plugins = ['UCX', 'LIBFABRIC', 'POSIX', 'OBJ', 'REDIS', 'GDS', 'GDS_MT', 'MOONCAKE', 'HF3FS', 'GUSLI', 'GPUNETIO', 'UCCL', 'AZURE_BLOB', 'INFINIA', 'TELEMETRY_DOCA', 'DOCA_MEMOS']
++all_plugins = ['UCX', 'LIBFABRIC', 'POSIX', 'OBJ', 'REDIS', 'GDS', 'GDS_MT', 'AIS_MT', 'MOONCAKE', 'HF3FS', 'GUSLI', 'GPUNETIO', 'UCCL', 'AZURE_BLOB', 'INFINIA', 'TELEMETRY_DOCA', 'DOCA_MEMOS']
  
  enabled_plugins = {}
  
-@@ -285,6 +285,33 @@ else
+@@ -361,6 +361,33 @@ else
      cuda_wheel_dir = 'nixl_cu12'
  endif
  
@@ -72,7 +75,7 @@ index 0b9c7d0..10ba75f 100644
  # without otherwise affecting the build. Non-empty value wins over the
  # autodetected CUDA-major value above: e.g. -Dwheel_variant=rocm -> nixl_rocm.
 diff --git a/meson_options.txt b/meson_options.txt
-index d447843..e4bf861 100644
+index 791a532..7b3ad91 100644
 --- a/meson_options.txt
 +++ b/meson_options.txt
 @@ -18,11 +18,13 @@ option('libfabric_path', type: 'string', value: '', description: 'Path to LIBFAB
@@ -90,10 +93,10 @@ index d447843..e4bf861 100644
  option('cudapath_lib', type: 'string', value: '', description: 'Library path for CUDA')
  option('cudapath_stub', type: 'string', value: '', description: 'Extra Stub path for CUDA')
 diff --git a/src/plugins/meson.build b/src/plugins/meson.build
-index 055ed17..4b69d29 100644
+index edbc117..c04d12b 100644
 --- a/src/plugins/meson.build
 +++ b/src/plugins/meson.build
-@@ -68,6 +68,21 @@ if enabled_plugins.get('GDS_MT')
+@@ -63,6 +63,21 @@ if enabled_plugins.get('GDS') or enabled_plugins.get('GDS_MT')
      endif
  endif
  
@@ -117,10 +120,10 @@ index 055ed17..4b69d29 100644
  if enabled_plugins.get('MOONCAKE')
 diff --git a/src/plugins/mt/ais/ais_mt_backend.cpp b/src/plugins/mt/ais/ais_mt_backend.cpp
 new file mode 100644
-index 0000000..acb8afb
+index 0000000..ddc90e8
 --- /dev/null
 +++ b/src/plugins/mt/ais/ais_mt_backend.cpp
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,419 @@
 +/* Copyright (c) Advanced Micro Devices, Inc. All rights reserved.
 + *
 + * SPDX-License-Identifier: Apache-2.0
@@ -537,12 +540,8 @@ index 0000000..acb8afb
 +nixl_status_t
 +nixlAisMtEngine::queryMem(const nixl_reg_dlist_t &descs,
 +                                 std::vector<nixl_query_resp_t> &resp) const {
-+    std::vector<nixl_blob_t> metadata(descs.descCount());
-+    for (int i = 0; i < descs.descCount(); ++i) {
-+        metadata[i] = descs[i].metaInfo;
-+    }
-+
-+    return nixl::queryFileInfoList(metadata, resp);
++    resp = nixl::queryFileInfoFromDescList(descs);
++    return NIXL_SUCCESS;
 +}
 diff --git a/src/plugins/mt/ais/ais_mt_backend.h b/src/plugins/mt/ais/ais_mt_backend.h
 new file mode 100644

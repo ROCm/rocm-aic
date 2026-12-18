@@ -7,7 +7,7 @@
 [![AITER](https://img.shields.io/badge/AITER-v0.1.29.post1-blue.svg)](https://github.com/ROCm/aiter/tree/v0.1.29.post1)
 [![vLLM](https://img.shields.io/badge/vLLM-v0.34.0-blue.svg)](https://github.com/vllm-project/vllm/tree/v0.34.0)
 [![LMCache](https://img.shields.io/badge/LMCache-v0.5.8-blue.svg)](https://github.com/LMCache/LMCache/tree/v0.5.8)
-[![NIXL](https://img.shields.io/badge/NIXL-v1.5.2-blue.svg)](https://github.com/ai-dynamo/nixl/tree/v1.5.2)
+[![NIXL](https://img.shields.io/badge/NIXL-v1.6.0-blue.svg)](https://github.com/ai-dynamo/nixl/tree/v1.6.0)
 [![HSA-Snoop](https://img.shields.io/badge/HSA--Snoop-v1.10.1-blue.svg)](https://github.com/sbates130272/hsa-snoop/tree/v1.10.1)
 [![Rocjitsu](https://img.shields.io/badge/Rocjitsu-98f6a72-blue.svg)](https://github.com/ROCm/rocm-systems/commit/98f6a72dcc49a5f809593deacbe5c9df89cde3b3)
 [![Qemu-Vfu](https://img.shields.io/badge/Qemu--Vfu-f91f120-blue.svg)](https://github.com/sbates130272/qemu/commit/f91f12068854848cdb248f2a4636ddfe41f3283b)
@@ -55,7 +55,7 @@ under workloads that reflect real-world use.
 | AITER | `ROCm/aiter` (source build) | `v0.1.29.post1` |
 | FlashAttention | `Dao-AILab/flash-attention` (source build) | `0e60e394` |
 | LMCache | `LMCache/LMCache` (upstream) | `v0.5.8` + 6 AMD patches |
-| NIXL | `ai-dynamo/nixl` (upstream) | `v1.5.2` + `nixl-rocm-ais-mt.patch` |
+| NIXL | `ai-dynamo/nixl` (upstream) | `v1.6.0` + `nixl-rocm-ais-mt.patch` |
 | HSA Snoop | `sbates130272/hsa-snoop` (source build) | `v1.10.1` |
 
 `aic-vllm` runs OpenTelemetry 1.40.0, below the 1.45.1 that vLLM v0.34.0
