@@ -21,6 +21,8 @@ on:
     paths:
       - 'docker/vllm/Dockerfile'
       - 'docker/emulate-base.Dockerfile'
+      - 'docker/lmcache/client-requirements.txt'
+      - 'docker/lmcache/check_client_requirements.py'
       - 'docker/docker-bake.hcl'
       - 'docker/scripts/aic-bake-env.sh'
       - 'patches/vllm/**'

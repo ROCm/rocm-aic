@@ -121,17 +121,14 @@ RUN --mount=type=bind,from=wheels,target=/w \
 # them.
 #
 # Two installs, in docker/vllm/Dockerfile's order (its `vllm` stage, then its
-# `runtime` stage) and with its uninstalls after each.  One resolve of both
-# wheels is impossible: vLLM v0.34.0 requires opentelemetry-api >= 1.45.1 and
-# LMCache v0.5.9 caps it at 1.40.0.  Installed second, lmcache takes
-# opentelemetry down to what it allows, which vLLM's tracing still imports.
-# Workaround: return to one install when LMCache's cap reaches vLLM's floor.
+# `runtime` stage).  The lmcache wheel goes in with --no-deps, as it does
+# there and for the reason given there: the vLLM process loads only LMCache's
+# client, and the wheel's requirements are its server's, whose
+# opentelemetry-api cap (1.40.0) is below vLLM's floor (1.45.1).  What goes in
+# beside it is LMCache's client requirement set and the two ROCm packages of
+# its requirements/rocm_core.txt.
 #
-# The uninstalls drop distributions this stack never imports, and the
-# CUDA-flavoured ones the wheels' metadata drags in: aic-base supplies the ROCm
-# NIXL at /opt/nixl, and a pip `nixl` would shadow it.  The two
-# opentelemetry-exporter dists in the second list are the ones lmcache's
-# downgrade orphans; they go with the two-step install.
+# The uninstall drops distributions this stack never imports.
 #
 # aic-base's packaging is Debian-owned (no RECORD), so pip cannot upgrade it in
 # place when a wheel needs a newer one; install a pip-owned copy first, as
@@ -146,6 +143,8 @@ RUN --mount=type=bind,from=wheels,target=/w \
 # hadolint ignore=SC2015,SC3054
 RUN --mount=type=bind,from=wheels,target=/w \
     --mount=type=cache,target=/root/.cache/pip \
+    --mount=type=bind,source=docker/lmcache/client-requirements.txt,target=/tmp/lmcache-client-requirements.txt \
+    --mount=type=bind,source=docker/lmcache/check_client_requirements.py,target=/tmp/check_client_requirements.py \
     export PYTHONDONTWRITEBYTECODE=1 && \
     shopt -s nullglob && \
     _emu=(/w/llm_emu-*.whl) && \
@@ -176,18 +175,12 @@ RUN --mount=type=bind,from=wheels,target=/w \
         datasets pyarrow multiprocess \
         supervisor fastapi-cloud-cli sentry-sdk rignore fastar && \
     python3 -c 'import importlib.metadata as m; print(*(f"{n}=={m.version(n)}" for n in ("numpy", "setuptools")), sep="\n")' >> /tmp/c.txt && \
-    if [ -n "${CUPY_VERSION}" ]; then printf 'cupy-rocm-7-0==%s\n' "${CUPY_VERSION}" >> /tmp/c.txt; fi && \
-    pip3 install --no-compile --constraint /tmp/c.txt /w/lmcache-*.whl && \
+    pip3 install --no-compile --no-deps /w/lmcache-*.whl && \
+    pip3 install --no-compile --constraint /tmp/c.txt \
+        -r /tmp/lmcache-client-requirements.txt \
+        "cupy-rocm-7-0${CUPY_VERSION:+==${CUPY_VERSION}}" rocm-bindings-hip && \
     rm -f /tmp/c.txt && \
-    pip3 uninstall -y \
-        nixl nixl-cu12 nixl-cu13 \
-        cupy-cuda12x cupy-cuda13x cuda-python cuda-bindings cuda-core \
-        cufile-python cuda-pathfinder \
-        opentelemetry-exporter-otlp-common \
-        opentelemetry-exporter-http-transport \
-        awscrt nvtx \
-        google-cloud-bigtable google-cloud-monitoring grpc-google-iam-v1 \
-        google-cloud-core google-crc32c && \
+    pip3 uninstall -y nvtx && \
     _after="$(python3 -c 'import torch; print(torch.__version__)')" && \
     if [ "${_after}" != "${_tv}" ]; then \
         echo "ERROR: torch changed from ${_tv} to ${_after} during the wheel install." >&2; \
@@ -196,8 +189,9 @@ RUN --mount=type=bind,from=wheels,target=/w \
     fi && \
     echo "torch intact: ${_after}" && \
     if [ "${#_emu[@]}" -gt 0 ]; then \
-        VLLM_EMULATOR_ENABLE_ORACLE=1 python3 -c 'import vllm.entrypoints.openai.api_server, vllm.benchmarks.serve, vllm_emulator.hooks.executor_hook, lmcache.integration.vllm.vllm_multi_process_adapter; print("vLLM + lmcache MP adapter imports OK")' && \
-        python3 -c 'import opentelemetry.exporter.otlp.proto.grpc.trace_exporter, opentelemetry.exporter.otlp.proto.http.trace_exporter, vllm.tracing.otel as o; assert o.is_otel_available(), "vLLM tracing cannot load opentelemetry"; print("vLLM tracing imports OK on opentelemetry", __import__("importlib.metadata").metadata.version("opentelemetry-api"))'; \
+        VLLM_EMULATOR_ENABLE_ORACLE=1 python3 -c 'import vllm.entrypoints.openai.api_server, vllm.benchmarks.serve, vllm_emulator.hooks.executor_hook, lmcache.integration.vllm.vllm_multi_process_adapter, lmcache.v1.client.transport.zmq_impl.client, lmcache.v1.client.transport.grpc_impl.client; from lmcache import device_ops; print("vLLM + lmcache MP adapter imports OK")' && \
+        python3 -c 'import opentelemetry.exporter.otlp.proto.grpc.trace_exporter, opentelemetry.exporter.otlp.proto.http.trace_exporter, vllm.tracing.otel as o; assert o.is_otel_available(), "vLLM tracing cannot load opentelemetry"; print("vLLM tracing imports OK on opentelemetry", __import__("importlib.metadata").metadata.version("opentelemetry-api"))' && \
+        python3 /tmp/check_client_requirements.py /tmp/lmcache-client-requirements.txt; \
     else \
         echo "no llm_emu wheel in the set: vLLM import checks skipped"; \
     fi

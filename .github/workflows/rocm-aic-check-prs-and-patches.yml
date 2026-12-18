@@ -16,6 +16,7 @@ on:
       - 'docker/base/Dockerfile'
       - 'docker/vllm/Dockerfile'
       - 'docker/lmcache/Dockerfile'
+      - 'docker/lmcache/client-requirements.txt'
       - 'docker/docker-bake.hcl'
       - 'docker/scripts/aic-bake-env.sh'
       - 'docker/scripts/apply-github-prs.sh'
@@ -27,6 +28,7 @@ on:
       - 'docker/base/Dockerfile'
       - 'docker/vllm/Dockerfile'
       - 'docker/lmcache/Dockerfile'
+      - 'docker/lmcache/client-requirements.txt'
       - 'docker/docker-bake.hcl'
       - 'docker/scripts/aic-bake-env.sh'
       - 'docker/scripts/apply-github-prs.sh'
@@ -235,6 +237,24 @@ jobs:
             fi
           done
           echo "All LMCache patches OK"
+
+      # aic-vllm installs this list in place of the lmcache wheel's own
+      # requirements, so it has to stay LMCache's client set at the pinned ref.
+      - name: Verify the client requirement list matches LMCache's
+        run: |
+          set -euo pipefail
+          ours="${GITHUB_WORKSPACE}/docker/lmcache/client-requirements.txt"
+          theirs=/tmp/LMCache/requirements/client.txt
+          test -f "${theirs}" || {
+            echo "ERROR: LMCache ${{ steps.meta.outputs.ref }} has no requirements/client.txt" >&2
+            exit 1
+          }
+          if ! diff <(grep -vE '^[[:space:]]*(#|$)' "${theirs}") \
+                    <(grep -vE '^[[:space:]]*(#|$)' "${ours}"); then
+            echo "ERROR: docker/lmcache/client-requirements.txt differs from LMCache's requirements/client.txt at ${{ steps.meta.outputs.ref }}" >&2
+            exit 1
+          fi
+          echo "client requirement list matches LMCache ${{ steps.meta.outputs.ref }}"
 
   nixl-patches:
     name: NIXL patches (git apply --check)

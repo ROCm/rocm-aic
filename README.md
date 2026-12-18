@@ -58,10 +58,13 @@ under workloads that reflect real-world use.
 | NIXL | `ai-dynamo/nixl` (upstream) | `v1.6.0` + `nixl-rocm-ais-mt.patch` |
 | HSA Snoop | `sbates130272/hsa-snoop` (source build) | `v1.10.1` |
 
-`aic-vllm` runs OpenTelemetry 1.40.0, below the 1.45.1 that vLLM v0.34.0
-declares: LMCache v0.5.9 caps it there, and the vLLM process loads the
-LMCache client. The image build checks that vLLM's tracing exporters still
-import; `pip check` in the image reports the conflict.
+`aic-vllm` installs the LMCache wheel without the wheel's requirements, and
+LMCache's client requirement set in their place. The vLLM process loads only
+the LMCache client, and the wheel's requirements are the server's: they cap
+OpenTelemetry at 1.40.0, below the 1.45.1 that vLLM v0.34.0 declares. The
+image build checks that the client modules vLLM loads import and that the
+packages the two share still satisfy vLLM; `pip check` in the image reports
+the server requirements left unmet.
 
 The vLLM `--kv-transfer-config` must carry `"lmcache.mp.use_vmm_api": false`
 (the `Makefile` JSON does). Without it LMCache v0.5.9 asks vLLM for
