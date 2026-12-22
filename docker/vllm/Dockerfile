@@ -154,7 +154,7 @@ COPY patches/aiter/ /app/patches/aiter/
 # `wint4` (INT4-weight) MoE kernels -- 51 of the 352 arch-correct jobs on job
 # 68149555, all named flydsl_moe{1,2}_abf16_wint4_bf16_*.  AITER lists them
 # under gfx942's cu_num but they did not compile for it in v0.1.22.post1.  Not
-# re-measured on v0.1.29.post1: revisit whether it is still needed.
+# re-measured on v0.1.29.post1 or v0.1.32: revisit whether it is still needed.
 #
 # The AOT worker count has no knob of its own any more
 # (AITER_FLYDSL_AOT_WORKERS is gone in v0.1.29): setup.py adopts MAX_JOBS as
@@ -517,44 +517,43 @@ FROM vllm AS emulate
 # torch is already here.
 #
 # Only this target installs the PyPI client; `runtime` installs aic-lmcache's
-# wheel instead, so neither image carries lmcache in two layers.  The PyPI
-# wheel is the CUDA 13 build: it pulls cupy-cuda13x and cuda-python, dropped
-# below.
+# wheel instead, so neither image carries lmcache in two layers.
 #
-# LMCache caps opentelemetry-api at 1.40.0 (and prometheus_client at 0.24.1)
-# while vLLM v0.34.0 asks for opentelemetry >= 1.45.1, so pip downgrades the
-# opentelemetry set here and reports the conflict.  LMCache's metrics export
-# breaks on the newer set; vLLM only uses opentelemetry for optional tracing.
-# The two 0.66b2 distributions belong to the newer set and are left orphaned
-# by the downgrade, so they go too; the checks fail the build if vLLM's tracing
-# module cannot load its exporters on the downgraded set, or if the client is
-# not the pinned release.
+# --no-deps: the wheel's requirements are those of LMCache's server.  The vLLM
+# process loads only the client -- the connector, its adapters and the
+# transport, about a fifth of the package -- so what goes in beside the wheel
+# is the requirement set LMCache defines for that client
+# (docker/lmcache/client-requirements.txt).  The server set cost vLLM its own
+# opentelemetry: it caps opentelemetry-api at 1.40.0, vLLM requires >= 1.45.1,
+# and whichever was installed second won.  It also brought the CUDA 13 runtime
+# of the PyPI wheel.  The client set has no such cap.
+#
+# So this image does not satisfy the lmcache wheel's metadata, and `pip3 check`
+# says so.  The checks below stand in for it: the client is the pinned
+# release, the modules vLLM loads from it import with a compute backend
+# (lmcache.device_ops is absent without numba), and no package the client set
+# shares with vLLM has left the range vLLM declares.
 #
 # The constraint file holds numpy, setuptools and torch at what the image
-# already has, so resolving LMCache's dependencies fails instead of moving
-# them.  LMCache's S3 and Bigtable adapters and nvtx are unused in the vLLM
-# process and go the same way as the vLLM extras above.
+# already has, so resolving the client set fails instead of moving them.  nvtx
+# is in that set and unused here: lmcache imports it under a fallback.
 ARG LMCACHE_REF
 RUN --mount=type=cache,target=/root/.cache/pip \
+    --mount=type=bind,source=docker/lmcache/client-requirements.txt,target=/tmp/lmcache-client-requirements.txt \
+    --mount=type=bind,source=docker/lmcache/check_client_requirements.py,target=/tmp/check_client_requirements.py \
     : "${LMCACHE_REF:?unset: build through docker/docker-bake.hcl}" && \
     _ver="${LMCACHE_REF#v}" && \
     export PYTHONDONTWRITEBYTECODE=1 && \
     python3 -c 'import importlib.metadata as m; print(*(f"{n}=={m.version(n)}" for n in ("numpy", "setuptools", "torch")), sep="\n")' > /tmp/held-constraints.txt && \
+    pip3 install --break-system-packages --no-compile --no-deps "lmcache==${_ver}" && \
     pip3 install --break-system-packages --no-compile \
-        --constraint /tmp/held-constraints.txt "lmcache==${_ver}" && \
+        --constraint /tmp/held-constraints.txt -r /tmp/lmcache-client-requirements.txt && \
     rm /tmp/held-constraints.txt && \
-    pip3 uninstall -y --break-system-packages \
-        nixl nixl-cu12 nixl-cu13 \
-        cupy-cuda12x cupy-cuda13x cuda-python cuda-bindings cuda-core \
-        cufile-python cuda-pathfinder \
-        opentelemetry-exporter-otlp-common \
-        opentelemetry-exporter-http-transport \
-        awscrt nvtx \
-        google-cloud-bigtable google-cloud-monitoring grpc-google-iam-v1 \
-        google-cloud-core google-crc32c && \
+    pip3 uninstall -y --break-system-packages nvtx && \
     python3 -c 'import importlib.metadata as m, sys; v = m.version("lmcache"); assert v == sys.argv[1], f"lmcache {v} installed, expected {sys.argv[1]}"' "${_ver}" && \
-    VLLM_EMULATOR_ENABLE_ORACLE=1 python3 -c 'import vllm.entrypoints.openai.api_server, lmcache.integration.vllm.vllm_multi_process_adapter; print("vLLM + lmcache MP adapter imports OK")' && \
-    python3 -c 'import opentelemetry.exporter.otlp.proto.grpc.trace_exporter, opentelemetry.exporter.otlp.proto.http.trace_exporter, vllm.tracing.otel as o; assert o.is_otel_available(), "vLLM tracing cannot load opentelemetry"; print("vLLM tracing imports OK on opentelemetry", __import__("importlib.metadata").metadata.version("opentelemetry-api"))'
+    VLLM_EMULATOR_ENABLE_ORACLE=1 python3 -c 'import vllm.entrypoints.openai.api_server, lmcache.integration.vllm.vllm_multi_process_adapter, lmcache.v1.client.transport.zmq_impl.client, lmcache.v1.client.transport.grpc_impl.client; from lmcache import device_ops; print("vLLM + lmcache MP adapter imports OK")' && \
+    python3 -c 'import opentelemetry.exporter.otlp.proto.grpc.trace_exporter, opentelemetry.exporter.otlp.proto.http.trace_exporter, vllm.tracing.otel as o; assert o.is_otel_available(), "vLLM tracing cannot load opentelemetry"; print("vLLM tracing imports OK on opentelemetry", __import__("importlib.metadata").metadata.version("opentelemetry-api"))' && \
+    python3 /tmp/check_client_requirements.py /tmp/lmcache-client-requirements.txt
 
 # gfx1201: apply the event-IPC producer-side-sync patch to the lmcache CLIENT
 # installed above.  vLLM is the producer on the store path, so its export_event
@@ -586,8 +585,11 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=20 \
 # extension, on both ends of the MP protocol.  Installed after vLLM, as the
 # pre-split image did.
 # The shared `vllm` stage has no lmcache, so this is the image's only copy and
-# the install does what `emulate` does for the PyPI client: the same held
-# constraints, opentelemetry downgrade, uninstall list and checks (see there).
+# the install does what `emulate` does for the PyPI client: --no-deps, the
+# client requirement set, the same held constraints and the same checks (see
+# there).  The ROCm side of the client needs two more packages, both from
+# LMCache's requirements/rocm_core.txt: cupy for HIP IPC and rocm-bindings-hip
+# for the VMM path (lmcache.mp.use_vmm_api).
 # The direct_url.json assertion is the proof the wheel, not a PyPI build, went
 # in; the wheel already carries the event-IPC edit.
 # Do not try to import the vllm lmcache_mp_connector at this step, since it
@@ -596,7 +598,7 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --retries=20 \
 FROM vllm AS runtime
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# The wheel requires a bare cupy-rocm-7-0; pin it to what aic-lmcache installs.
+# cupy-rocm-7-0 is pinned to what aic-lmcache installs.
 ARG CUPY_VERSION
 ARG LMCACHE_REF
 RUN : "${CUPY_VERSION:?unset: build through docker/docker-bake.hcl}" \
@@ -612,6 +614,8 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 # hadolint ignore=SC3054,SC3044
 RUN --mount=type=cache,target=/root/.cache/pip \
     --mount=type=bind,from=lmcache-wheels,target=/aic-wheels \
+    --mount=type=bind,source=docker/lmcache/client-requirements.txt,target=/tmp/lmcache-client-requirements.txt \
+    --mount=type=bind,source=docker/lmcache/check_client_requirements.py,target=/tmp/check_client_requirements.py \
     shopt -s nullglob && \
     lmc=(/aic-wheels/lmcache-*.whl) && \
     if [ "${#lmc[@]}" -ne 1 ]; then \
@@ -622,23 +626,17 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     fi && \
     export PYTHONDONTWRITEBYTECODE=1 && \
     python3 -c 'import importlib.metadata as m; print(*(f"{n}=={m.version(n)}" for n in ("numpy", "setuptools", "torch")), sep="\n")' > /tmp/held-constraints.txt && \
-    printf 'cupy-rocm-7-0==%s\n' "${CUPY_VERSION}" >> /tmp/held-constraints.txt && \
+    pip3 install --break-system-packages --no-compile --no-deps "${lmc[@]}" && \
     pip3 install --break-system-packages --no-compile \
-        --constraint /tmp/held-constraints.txt "${lmc[@]}" && \
+        --constraint /tmp/held-constraints.txt -r /tmp/lmcache-client-requirements.txt \
+        "cupy-rocm-7-0==${CUPY_VERSION}" rocm-bindings-hip && \
     rm /tmp/held-constraints.txt && \
-    pip3 uninstall -y --break-system-packages \
-        nixl nixl-cu12 nixl-cu13 \
-        cupy-cuda12x cupy-cuda13x cuda-python cuda-bindings cuda-core \
-        cufile-python cuda-pathfinder \
-        opentelemetry-exporter-otlp-common \
-        opentelemetry-exporter-http-transport \
-        awscrt nvtx \
-        google-cloud-bigtable google-cloud-monitoring grpc-google-iam-v1 \
-        google-cloud-core google-crc32c && \
+    pip3 uninstall -y --break-system-packages nvtx && \
     python3 -c 'import importlib.metadata as m, sys; d = sorted(x.name for x in m.distributions() if x.name.startswith("cupy")); assert d == ["cupy-rocm-7-0"], f"expected only cupy-rocm-7-0, found {d}"; v = m.version("cupy-rocm-7-0"); assert v == sys.argv[1], f"cupy-rocm-7-0 {v} installed, expected {sys.argv[1]}"' "${CUPY_VERSION}" && \
     python3 -c 'import importlib.metadata as m, sys; d = [x for x in m.distributions() if x.name == "lmcache"]; assert len(d) == 1 and d[0].read_text("direct_url.json"), "lmcache is not the single aic-lmcache wheel build"; v = d[0].version; assert v == sys.argv[1], f"lmcache {v} installed, expected {sys.argv[1]}"' "${LMCACHE_REF#v}" && \
-    VLLM_EMULATOR_ENABLE_ORACLE=1 python3 -c 'import vllm.entrypoints.openai.api_server, vllm.benchmarks.serve, lmcache.integration.vllm.vllm_multi_process_adapter; print("vLLM + lmcache MP adapter imports OK")' && \
-    python3 -c 'import opentelemetry.exporter.otlp.proto.grpc.trace_exporter, opentelemetry.exporter.otlp.proto.http.trace_exporter, vllm.tracing.otel as o; assert o.is_otel_available(), "vLLM tracing cannot load opentelemetry"; print("vLLM tracing imports OK on opentelemetry", __import__("importlib.metadata").metadata.version("opentelemetry-api"))'
+    VLLM_EMULATOR_ENABLE_ORACLE=1 python3 -c 'import vllm.entrypoints.openai.api_server, vllm.benchmarks.serve, lmcache.integration.vllm.vllm_multi_process_adapter, lmcache.v1.client.transport.zmq_impl.client, lmcache.v1.client.transport.grpc_impl.client; from lmcache import device_ops; print("vLLM + lmcache MP adapter imports OK")' && \
+    python3 -c 'import opentelemetry.exporter.otlp.proto.grpc.trace_exporter, opentelemetry.exporter.otlp.proto.http.trace_exporter, vllm.tracing.otel as o; assert o.is_otel_available(), "vLLM tracing cannot load opentelemetry"; print("vLLM tracing imports OK on opentelemetry", __import__("importlib.metadata").metadata.version("opentelemetry-api"))' && \
+    python3 /tmp/check_client_requirements.py /tmp/lmcache-client-requirements.txt
 
 # Install make and other packages needed by aiter to build kernels JIT
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
@@ -660,7 +658,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # stage: CI's emulate build swaps in a base with no ROCm.  Prepend, so
 # aic-base's NIXL/UCX entries survive.
 ENV LD_LIBRARY_PATH=/opt/rocm/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}
-RUN PYTHONDONTWRITEBYTECODE=1 python3 -c 'import ctypes; ctypes.CDLL("libamdhip64.so")'
+# The second import is LMCache's VMM path; rocm-bindings-hip loads libamdhip64.
+RUN PYTHONDONTWRITEBYTECODE=1 python3 -c 'import ctypes; ctypes.CDLL("libamdhip64.so"); import lmcache.v1.platform.devices.rocm.vmm_bindings'
 
 # Same probe as emulate.  start-period is sized for loading and compiling a
 # large model (gpt-oss-120b); the first success marks the container healthy

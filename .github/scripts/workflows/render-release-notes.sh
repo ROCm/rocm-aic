@@ -132,7 +132,7 @@ done
         echo "- **FlashAttention:** ${pin[FLASH_ATTN_GIT_URL]} @ \`${pin[FLASH_ATTN_REF]}\`"
     fi
     echo "- **LMCache:** ${pin[LMCACHE_GIT_URL]} @ \`${pin[LMCACHE_REF]}\` + AIC patches"
-    echo "- **NIXL:** ${pin[NIXL_GIT_URL]} @ \`${pin[NIXL_REF]}\` + nixl-rocm-ais-mt patch"
+    echo "- **NIXL:** ${pin[NIXL_GIT_URL]} @ \`${pin[NIXL_REF]}\` + AIS backend backport"
     echo ""
     echo "### Install wheels"
     echo '```bash'

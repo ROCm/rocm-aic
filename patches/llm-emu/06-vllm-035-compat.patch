@@ -1,0 +1,173 @@
+# Make the llm-emu plugin run against vLLM v0.35.0.
+#
+# Follows 05-vllm-034-compat.patch.  Each item is a vLLM internal that moved
+# between v0.34.0 and v0.35.0, with what it broke; the older code paths stay
+# beside the new ones.  Found by serving from the emulate image, not by
+# building it: the build was green with all three missing.
+#
+# 1. Worker.get_kv_cache_layer_configs  (cuda_mock.py)
+#    The engine no longer asks a worker for get_kv_cache_spec(), a dict of
+#    specs; it asks for get_kv_cache_layer_configs(), where each layer is its
+#    spec together with the manager that allocates its blocks
+#    (KVCacheLayerConfig).  The stub for the old method is never called, the
+#    real new one forwards to the model runner, which was the do-nothing
+#    _StubRunner of (2) and answered None, and
+#    EngineCore._initialize_kv_caches dies in resolve_mamba_block_size with
+#      AttributeError: 'NoneType' object has no attribute 'values'
+#    A real runner would answer {} for a model that was never loaded, so the
+#    method needs a stub either way.
+#    The old stub could not have been reused: it builds FullAttentionSpec,
+#    which v0.35.0 removed.  Stub the new method the way a decoder Attention
+#    layer answers it, FullAttentionManager.layer_config(AttentionSpec(...)),
+#    or SlidingWindowManager for a sliding-window model.  The spec carries the
+#    KV quantisation mode as well as the cache dtype, as the real one does.
+#
+# 2. torch.Stream / torch.Event  (cuda_mock.py)
+#    GPUModelRunner.__init__ now makes its D2H copy stream with the
+#    device-generic torch.Stream (vllm/v1/worker/gpu/async_utils.py), where
+#    v0.34.0 used torch.cuda.Stream; its events moved to torch.Event the same
+#    way.  Only the torch.cuda classes were faked, so on a CPU-only torch
+#      RuntimeError: PyTorch is not linked with support for cuda devices
+#    came out of Worker.init_device, the fallback could not build a runner
+#    either, and the worker ran on the do-nothing _StubRunner -- the state
+#    05-vllm-034-compat.patch (3) had removed.  An emulated serve still
+#    answered, because the executor hook never reaches the worker.  Fake the
+#    generic classes too, and have torch.accelerator's stream accessors return
+#    the fake instead of None.
+#
+# 3. Worker.probe_forward  (cuda_mock.py)
+#    New in v0.35.0: /health_generate has an idle engine run a dummy forward
+#    on every worker.  The real method reads model_runner.decode_query_len,
+#    which load_model sets and the emulator skips, so the endpoint answered
+#    503 "probe_failed" on every call.  Report the probe as passed: there is
+#    no forward pass to run and no device to wait for.
+#
+diff --git a/vllm_emulator/cuda_mock.py b/vllm_emulator/cuda_mock.py
+index 8522999b..d4215b20 100644
+--- a/vllm_emulator/cuda_mock.py
++++ b/vllm_emulator/cuda_mock.py
+@@ -501,6 +501,63 @@ def _patch_gpu_worker(module):
+         return specs
+     cls.get_kv_cache_spec = _stub_get_kv_cache_spec
+ 
++    # vLLM >= 0.35 asks each worker for get_kv_cache_layer_configs() instead:
++    # a layer is described by its spec together with the manager that
++    # allocates its blocks, and FullAttentionSpec is gone.  The real method
++    # walks the model's attention modules, of which there are none here, so
++    # answer the way a decoder Attention layer does
++    # (vllm/model_executor/layers/attention/attention.py, get_kv_cache_config).
++    # get_kv_cache_spec above is then never called.
++    if hasattr(cls, 'get_kv_cache_layer_configs'):
++        def _stub_get_kv_cache_layer_configs(self):
++            from vllm.v1.core.single_type_kv_cache_manager import (
++                FullAttentionManager,
++                SlidingWindowManager,
++            )
++            from vllm.v1.kv_cache_interface import (
++                AttentionSpec,
++                get_kv_quant_mode,
++            )
++            # The model config vLLM already loaded, not a second
++            # AutoConfig.from_pretrained: same numbers, no hub round trip, and
++            # a failure here is a real one rather than a silent 32x8x128.
++            hf_config = self.model_config.hf_text_config
++            num_layers = hf_config.num_hidden_layers
++            num_heads = hf_config.num_attention_heads
++            num_kv_heads = getattr(hf_config, 'num_key_value_heads', None) \
++                or num_heads
++            head_dim = getattr(hf_config, 'head_dim', None) \
++                or hf_config.hidden_size // num_heads
++            tp_size = self.parallel_config.tensor_parallel_size
++            num_kv_heads_per_tp = max(1, num_kv_heads // tp_size)
++            block_size = self.cache_config.block_size
++            # Cache dtype, not model dtype: see get_kv_cache_spec above.
++            kv_dtype = _kv_cache_dtype(self.cache_config, self.model_config)
++            spec = AttentionSpec(
++                block_size=block_size,
++                num_kv_heads=num_kv_heads_per_tp,
++                head_size=head_dim,
++                dtype=kv_dtype,
++                kv_quant_mode=get_kv_quant_mode(self.cache_config.cache_dtype),
++            )
++            sliding_window = self.model_config.get_sliding_window()
++            if sliding_window is None:
++                layer_config = FullAttentionManager.layer_config(spec)
++            else:
++                # A real sliding-window layer also picks its own block size
++                # through its attention backend; there is no backend here, so
++                # this one keeps the primary block size.
++                layer_config = SlidingWindowManager.layer_config(
++                    spec, sliding_window=sliding_window)
++            print(f"[EmulatorCudaMock] gpu_worker.Worker."
++                  f"get_kv_cache_layer_configs → {num_layers} layers,"
++                  f" kv_heads/tp={num_kv_heads_per_tp}, head_dim={head_dim},"
++                  f" block_size={block_size}, kv_dtype={kv_dtype},"
++                  f" sliding_window={sliding_window}")
++            return {f"model.layers.{i}.self_attn.attn": layer_config
++                    for i in range(num_layers)}
++        cls.get_kv_cache_layer_configs = _stub_get_kv_cache_layer_configs
++
+     def _noop_compile_or_warmup(self, *a, **kw):
+         # vLLM >= 0.26 expects a CompilationTimes NamedTuple here: the executor
+         # reads t.language_model / t.encoder off every worker's return value.
+@@ -553,6 +610,17 @@ def _patch_gpu_worker(module):
+         return ("generate",)
+     cls.get_supported_tasks = _stub_get_supported_tasks
+ 
++    # vLLM >= 0.35: /health_generate has an idle engine run a dummy forward on
++    # every worker and wait for the device (Worker.probe_forward, which returns
++    # the error or None).  There is no forward pass and no device here, and the
++    # real method reads state load_model sets (model_runner.decode_query_len),
++    # so every probe reported the emulator not ready.  That the worker
++    # answered is the liveness the probe is after.
++    if hasattr(cls, 'probe_forward'):
++        def _stub_probe_forward(self):
++            return None
++        cls.probe_forward = _stub_probe_forward
++
+ 
+ def install():
+     """Install CUDA mock if enabled via environment variable.
+@@ -674,6 +742,16 @@ def install():
+ 
+     torch.cuda.Stream = FakeStream
+     torch.cuda.Event = FakeEvent
++    # vLLM >= 0.35 builds its copy stream and events through the
++    # device-generic torch.Stream / torch.Event rather than torch.cuda's
++    # (vllm/v1/worker/gpu/async_utils.py), and a CPU-only torch refuses to
++    # make one for a cuda device: "PyTorch is not linked with support for cuda
++    # devices", raised from GPUModelRunner.__init__.
++    _orig_generic = tuple(getattr(torch, _n, None) for _n in ("Stream", "Event"))
++    if _orig_generic[0] is not None:
++        torch.Stream = FakeStream
++    if _orig_generic[1] is not None:
++        torch.Event = FakeEvent
+     # Cache singletons — vllm's hot path calls current_stream() many times
+     # per step. Returning a fresh FakeStream() each time costs ~1 µs of
+     # Python alloc + GC overhead per call. The singleton is identical in
+@@ -699,6 +777,12 @@ def install():
+                     setattr(_mod, _attr_name, FakeEvent)
+                 elif _attr_val is _orig_Stream:
+                     setattr(_mod, _attr_name, FakeStream)
++                elif _attr_val is None:
++                    pass
++                elif _attr_val is _orig_generic[0]:
++                    setattr(_mod, _attr_name, FakeStream)
++                elif _attr_val is _orig_generic[1]:
++                    setattr(_mod, _attr_name, FakeEvent)
+             except Exception:
+                 pass
+ 
+@@ -894,6 +978,12 @@ def install():
+                     setattr(_accel, _name, _noop_factory(_name))
+             except Exception:
+                 pass
++        # The stream accessors answer with the same fake the torch.cuda ones
++        # do, so code that takes the current stream and calls it (vLLM >= 0.35
++        # swaps streams around its D2H copies) has something to call.
++        for _name in ('current_stream', 'default_stream'):
++            if hasattr(_accel, _name):
++                setattr(_accel, _name, lambda *a, **kw: _CACHED_STREAM)
+ 
+     # --- Sweep torch._C._accelerator_* and torch._C._cuda_* ---
+     for _prefix in ('_accelerator_', '_cuda_'):

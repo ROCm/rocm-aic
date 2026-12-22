@@ -1,0 +1,1463 @@
+# AMD Infinity Storage (AIS) backend for NIXL: a backport of upstream
+# ai-dynamo/nixl#2257, "Add AIS (AMD Infinity Storage) backend under rocm_ais"
+# (425bd02a on main, merged 2026-11-17), onto NIXL v1.6.0.  The 1.6.0 release
+# branch was cut before it merged, so the tag does not have it.
+#
+# The code is upstream's, unchanged.  src/plugins/rocm_ais is byte-identical to
+# 425bd02a and the build-file hunks are that commit's.  Left out is what this
+# image does not build: nixlbench, the unit test, the CI scripts and the docs.
+# main has since touched the plugin once, for the backend capability enum
+# (#2762), which v1.6.0 does not have.
+#
+# What it adds: one backend, "AIS", whose "mode" parameter selects the engine.
+# Only "mt" exists: one blocking hipFileRead/hipFileWrite per request on a
+# TaskFlow pool ("thread_count").  It takes VRAM_SEG and FILE_SEG.  hipFile
+# accepts device memory only, so DRAM_SEG is refused unless the unadvertised
+# "allow_dram" parameter is set, and then the buffer is used unregistered.
+# ROCm is requested with -Drocm_path=<prefix>, which also needs hipify-perl on
+# PATH (meson.build looks it up for the libfabric plugin whether or not that
+# plugin is built).
+#
+# This replaces nixl-rocm-ais-mt.patch, the out-of-tree AIS_MT backend that
+# upstream's grew out of.  What a user of that one will notice:
+#   - the backend is "AIS", not "AIS_MT", and the option -Drocm_path, not
+#     -Drocm_ais_path;
+#   - host memory is refused with NIXL_ERR_NOT_SUPPORTED instead of being
+#     handed to hipFileBufRegister, which answered 5013
+#     (hipFileHipMemoryTypeInvalid);
+#   - the plugin does not read HIPFILE_ALLOW_COMPAT_MODE (hipFile itself still
+#     does): a VRAM buffer hipFile will not register is used unregistered,
+#     with a warning, where AIS_MT failed the registration;
+#   - a failed hipFileRead/hipFileWrite is reported with hipFile's own error
+#     code, not errno.
+#
+# Drop this patch when NIXL_REF reaches a release that contains #2257.  To
+# regenerate it on one that still does not:
+#   git cherry-pick -n 425bd02a         # README.md conflicts: keep the tag's
+#   git diff --cached <tag> -- meson.build meson_options.txt \
+#       src/core/meson.build src/core/nixl_plugin_manager.cpp \
+#       src/plugins/meson.build src/plugins/rocm_ais
+#
+diff --git a/meson.build b/meson.build
+index d1e11d1c..7ffeac2c 100644
+--- a/meson.build
++++ b/meson.build
+@@ -29,7 +29,7 @@ if enable_plugins_opt != '' and disable_plugins_opt != ''
+     error('Cannot specify both enable_plugins and disable_plugins options')
+ endif
+ 
+-all_plugins = ['UCX', 'LIBFABRIC', 'POSIX', 'OBJ', 'REDIS', 'GDS', 'GDS_MT', 'MOONCAKE', 'HF3FS', 'GUSLI', 'GPUNETIO', 'UCCL', 'AZURE_BLOB', 'INFINIA', 'TELEMETRY_DOCA', 'DOCA_MEMOS']
++all_plugins = ['UCX', 'LIBFABRIC', 'POSIX', 'OBJ', 'REDIS', 'GDS', 'GDS_MT', 'AIS', 'MOONCAKE', 'HF3FS', 'GUSLI', 'GPUNETIO', 'UCCL', 'AZURE_BLOB', 'INFINIA', 'TELEMETRY_DOCA', 'DOCA_MEMOS']
+ 
+ enabled_plugins = {}
+ 
+@@ -369,43 +369,43 @@ if wheel_variant != ''
+     cuda_wheel_dir = 'nixl_' + wheel_variant
+ endif
+ 
+-# AMD ROCm/HIP support for the libfabric plugin (mutually exclusive with CUDA;
+-# default off). ROCm is requested by setting -Drocm_path=<prefix>; if rocm_path
+-# is empty, ROCm support is not requested (there is no default path). Defined
+-# here in the root meson.build -- ahead of subdir('src') and subdir('test') --
+-# so every libfabric subdir (src/utils, src/plugins, test/unit/utils) consumes a
+-# single rocm_dep and hipify_src, with no ordering dependency between them. The
+-# plugin's CUDA sources are translated to HIP at build time via hipify-perl;
+-# rocm_dep supplies the HIP headers and runtime those translated sources compile
+-# and link against. __HIP_PLATFORM_AMD__ lets the HIP headers work under a
+-# non-hipcc host compiler. Kept separate from cuda_dep.
+-#
+-# hipify injects <hip/hip_runtime.h> at the top of each translated source, ahead
+-# of the nixl/toml++ headers. HIP defines __noinline__ as a macro, which breaks
+-# toml++'s TOML_HAS_ATTR(__noinline__) preprocessor check; TOML_CUDA=1 routes
+-# toml++ around that line. HIP also maps some CUDA driver calls onto deprecated
+-# HIP APIs, so deprecation is downgraded from error (the tree builds with
+-# werror=true) to a warning.
+-#
+-# hipify-perl ships only with the ROCm/HIP toolchain, so it is required when
+-# ROCm is requested and unused (absent) on CUDA-only builds.
++# AMD ROCm/HIP support for NIXL (default off).
++# ROCm is requested by setting -Drocm_path=<prefix>; if rocm_path is empty,
++# ROCm support is disabled. All modules/plugins/tests using ROCm should use
++# the rocm_dep (and if needed, hipify_src) declared here. rocm_dep supplies
++# the HIP runtime and headers, hipify_src uses hipify-perl to translate
++# libfabric's CUDA sources into HIP at build time.
+ rocm_path = get_option('rocm_path')
+ if rocm_path != ''
+-    if not fs.exists(rocm_path)
+-        error('rocm_path set but ROCm install root not found at ' + rocm_path +
++    rocm_inc = include_directories(rocm_path + '/include')
++    rocm_lib_path = rocm_path + '/lib'
++    amdhip64_lib = cpp.find_library('amdhip64', dirs : [rocm_lib_path], required : true)
++    if not cpp.has_header('hip/hip_runtime.h', include_directories : rocm_inc)
++        error('rocm_path set but hip/hip_runtime.h not found under ' + rocm_path +
+               '. Set -Drocm_path=<prefix> to the correct ROCm install root.')
+     endif
+     rocm_dep = declare_dependency(
++        dependencies : amdhip64_lib,
+         compile_args : [
+-            '-I' + rocm_path + '/include',
++            # Lets the HIP headers work under a non-hipcc host compiler.
+             '-D__HIP_PLATFORM_AMD__',
++
++            # HIP defines __noinline__, breaking toml++'s TOML_HAS_ATTR check.
++            # TOML_CUDA=1 routes around that line.
+             '-DTOML_CUDA=1',
++
++            # hipify maps some CUDA driver calls to deprecated HIP APIs, and builds
++            # with error=true. Drop the errors to warnings.
+             '-Wno-error=deprecated-declarations',
+         ],
+-        link_args : ['-L' + rocm_path + '/lib', '-lamdhip64', '-lhiprtc'],
++        # find_library resolves the libraries; the rpath keeps them reachable at
++        # runtime from a non-default prefix.
++        link_args : ['-Wl,-rpath,' + rocm_lib_path],
++        include_directories : rocm_inc,
+     )
+     message('ROCm/HIP enabled; toolchain path: ' + rocm_path)
+ 
++    # hipify-perl is shipped with ROCm and is required for all ROCm builds.
+     hipify_cmd = find_program('hipify-perl')
+     hipify_src = generator(hipify_cmd,
+                            output : ['@BASENAME@_hip.cpp'],
+@@ -414,6 +414,10 @@ else
+     rocm_dep = disabler()
+ endif
+ 
++if cuda_dep.found() and rocm_dep.found()
++    message('CUDA and ROCm/HIP are both available; NVIDIA and AMD plugin stacks may be built together when enabled.')
++endif
++
+ # Check for etcd-cpp-api - use multiple methods for discovery
+ etcd_dep = dependency('etcd-cpp-api', required : false)
+ etcd_inc_path = get_option('etcd_inc_path')
+@@ -532,6 +536,10 @@ if get_option('disable_gds_backend')
+     add_project_arguments('-DDISABLE_GDS_BACKEND', language: 'cpp')
+ endif
+ 
++if get_option('disable_rocm_ais_backend')
++    add_project_arguments('-DDISABLE_AIS_BACKEND', language: 'cpp')
++endif
++
+ # Configure NDEBUG for release builds
+ if get_option('buildtype') == 'release'
+     # Used by Abseil to strip DCHECK assertions and DVLOG at compile time
+diff --git a/meson_options.txt b/meson_options.txt
+index 791a5324..128d151f 100644
+--- a/meson_options.txt
++++ b/meson_options.txt
+@@ -18,6 +18,7 @@ option('libfabric_path', type: 'string', value: '', description: 'Path to LIBFAB
+ option('etcd_inc_path', type: 'string', value: '', description: 'Path to ETCD Headers')
+ option('etcd_lib_path', type: 'string', value: '', description: 'Path to ETCD Libraries')
+ option('disable_gds_backend', type : 'boolean', value : false, description : 'disable gds backend')
++option('disable_rocm_ais_backend', type : 'boolean', value : false, description : 'disable AIS hipFile (AMD Infinity Storage) support')
+ option('disable_mooncake_backend', type : 'boolean', value : false, description : 'disable mooncake backend')
+ option('disable_infinia_backend', type : 'boolean', value : false, description : 'disable infinia backend')
+ option('infinia_path', type: 'string', value: '/opt/ddn/red/', description: 'Path to Infinia client install')
+diff --git a/src/core/meson.build b/src/core/meson.build
+index 4d2248f9..a35f14e7 100644
+--- a/src/core/meson.build
++++ b/src/core/meson.build
+@@ -58,6 +58,18 @@ if 'GDS_MT' in static_plugins
+     nixl_lib_deps += [ gds_mt_backend_interface, taskflow_proj, cuda_dep ]
+ endif
+ 
++# AIS mirrors GDS. The interface only exists once rocm_ais/meson.build has
++# resolved HIP, hipFile and Taskflow; without all three it returns early via
++# subdir_done(), so guard on the variable rather than assuming it is defined.
++disable_rocm_ais_backend = get_option('disable_rocm_ais_backend')
++if not disable_rocm_ais_backend and 'AIS' in static_plugins
++    if not is_variable('ais_backend_interface')
++        error('AIS requested in static_plugins but the AIS plugin was not built; ' +
++              'set -Drocm_path=<prefix> to a ROCm install providing hipFile.')
++    endif
++    nixl_lib_deps += [ ais_backend_interface, taskflow_proj, rocm_dep ]
++endif
++
+ cc = meson.get_compiler('cpp')
+ libtransfer_engine = cc.find_library('transfer_engine', required: false)
+ disable_mooncake_backend = get_option('disable_mooncake_backend')
+diff --git a/src/core/nixl_plugin_manager.cpp b/src/core/nixl_plugin_manager.cpp
+index 5111eb58..fade0085 100644
+--- a/src/core/nixl_plugin_manager.cpp
++++ b/src/core/nixl_plugin_manager.cpp
+@@ -848,6 +848,12 @@ void nixlPluginManager::registerBuiltinPlugins() {
+     NIXL_REGISTER_STATIC_PLUGIN(Backend, GDS_MT)
+ #endif
+ 
++#ifdef STATIC_PLUGIN_AIS
++#ifndef DISABLE_AIS_BACKEND
++    NIXL_REGISTER_STATIC_PLUGIN(Backend, AIS)
++#endif
++#endif
++
+ #ifdef STATIC_PLUGIN_POSIX
+     NIXL_REGISTER_STATIC_PLUGIN(Backend, POSIX)
+ #endif
+diff --git a/src/plugins/meson.build b/src/plugins/meson.build
+index edbc1176..6c126baf 100644
+--- a/src/plugins/meson.build
++++ b/src/plugins/meson.build
+@@ -63,6 +63,22 @@ if enabled_plugins.get('GDS') or enabled_plugins.get('GDS_MT')
+     endif
+ endif
+ 
++# The AIS (AMD Infinity Storage) plugin mirrors the cuda_gds layout: one plugin
++# directory with an abstract hipFile engine, exposed as a single "AIS" backend
++# whose "mode" parameter selects the submission strategy.
++disable_rocm_ais_backend = get_option('disable_rocm_ais_backend')
++if enabled_plugins.get('AIS')
++    if (disable_rocm_ais_backend or not rocm_dep.found()) and is_explicit_enable
++        if disable_rocm_ais_backend
++            error('AIS plugin requested but AIS backend is disabled (-Ddisable_rocm_ais_backend=true)')
++        else
++            error('AIS plugin requested but HIP dependency not found')
++        endif
++    elif not disable_rocm_ais_backend and rocm_dep.found()
++        subdir('rocm_ais')
++    endif
++endif
++
+ cc = meson.get_compiler('cpp')
+ libtransfer_engine = cc.find_library('transfer_engine', required: false)
+ if enabled_plugins.get('MOONCAKE')
+diff --git a/src/plugins/rocm_ais/README.md b/src/plugins/rocm_ais/README.md
+new file mode 100644
+index 00000000..400d62e6
+--- /dev/null
++++ b/src/plugins/rocm_ais/README.md
+@@ -0,0 +1,146 @@
++<!--
++SPDX-FileCopyrightText: Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
++SPDX-License-Identifier: Apache-2.0
++
++Licensed under the Apache License, Version 2.0 (the "License");
++you may not use this file except in compliance with the License.
++You may obtain a copy of the License at
++
++http://www.apache.org/licenses/LICENSE-2.0
++
++Unless required by applicable law or agreed to in writing, software
++distributed under the License is distributed on an "AS IS" BASIS,
++WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++See the License for the specific language governing permissions and
++limitations under the License.
++-->
++
++# NIXL AIS Plugin
++
++This plugin uses AMD Infinity Storage (AIS) hipFile APIs as an I/O backend for
++NIXL. It is the ROCm counterpart to the CUDA
++[GDS plugin](../cuda_gds/README.md).
++
++The plugin registers a single backend name, `AIS`, whose `mode` parameter
++selects the submission engine. An abstract base engine
++(`nixlAisEngine`, in `ais_backend.h`/`.cpp`) owns everything independent of how
++I/O is submitted: the local-only capability, connection and metadata entry
++points, the hipFile driver lifecycle, memory and file registration, `queryMem`,
++and the `prepXfer` preamble that validates a request and translates
++descriptors into logical `aisXferReq` entries. Concrete engines supply only the
++submission mechanism.
++
++Today the only mode is:
++
++- `mt`: multi-threaded transfers via TaskFlow (`nixlAisMtEngine`). TaskFlow
++  issues one blocking `hipFileRead` or `hipFileWrite` per prepared request,
++  mirroring the NVIDIA `GDS` backend's `mt` mode.
++
++A batch engine mirroring GDS's cuFile batch path slots in as mode `batch` once
++hipFile's batch API is adopted; `finalizePrep` is the hook it needs.
++
++## Dependencies
++
++- ROCm 7.14 or later with the HIP runtime (`libamdhip64`). 7.14 is the first
++  ROCm release to ship hipFile. HIP calls are issued against device memory, so
++  HIP is required even for the registration-only paths.
++- hipFile (`libhipfile.so` and `hipfile.h`), which ships inside the ROCm
++  install.
++- [TaskFlow](https://github.com/taskflow/taskflow), provided by the Meson
++  subproject, for the `mt` engine.
++
++Both HIP and hipFile are looked for under `rocm_path`. The plugin is skipped
++silently when HIP or hipFile is not found, so a ROCm-less tree configures
++unchanged.
++
++## Build Instructions
++
++HIP is detected independently of CUDA, so `AIS` can be built alongside the
++CUDA plugins when ROCm and hipFile are both present. ROCm is requested by
++setting `-Drocm_path`.
++
++```bash
++$ meson setup build -Drocm_path=/opt/rocm
++$ meson compile -C build
++```
++
++Relevant Meson options (see `meson_options.txt`):
++
++| Option | Default | Description |
++| --- | --- | --- |
++| `rocm_path` | `''` | ROCm install prefix used for HIP and hipFile detection. Empty means ROCm is not used. |
++| `disable_rocm_ais_backend` | `false` | Disable the AIS hipFile backend entirely. |
++
++`AIS` also participates in the generic `enable_plugins` / `disable_plugins` /
++`static_plugins` lists. Requesting it explicitly while it is disabled, or while
++HIP, hipFile or TaskFlow is missing, is a configure-time error rather than a
++silent skip.
++
++## API Reference
++
++### Backend name
++
++`AIS` — pass to `nixlAgent::createBackend` or the C API equivalent.
++
++### Backend parameters
++
++| Parameter | Default | Description |
++| --- | --- | --- |
++| `mode` | `mt` | Submission engine. Only `mt` is supported today; `batch` will follow once hipFile's batch API is adopted. Any other value fails backend creation. |
++| `thread_count` | `max(1, hardware concurrency / 2)` | Number of persistent TaskFlow workers. The plugin advertises the computed value as a decimal string. Zero falls back to the default. |
++
++### Supported memory types
++
++`VRAM_SEG` and `FILE_SEG`. `DRAM_SEG` support to come soon.
++See the note on host DRAM under [Limitations](#limitations).
++
++The backend is local-only: it supports local transfers, and does not support
++remote transfers or notifications. Exactly one side of a transfer must be the
++file side; memory-to-memory and file-to-file requests are rejected.
++
++### File registration
++
++`FILE_SEG` accepts either fd-in-`devId` (fd-mode) or a `"<modes>:<path>"`
++string in `metaInfo` (path-mode, backend owns the open/close); see
++[`src/utils/file/README.md`](../../utils/file/README.md#path-mode-file-registration).
++Repeated registrations of the same open fd share one refcounted hipFile handle.
++Path-mode requires a unique `devId` per registration, since in path-mode the
++`devId` is a caller-chosen key with no relation to any fd.
++
++## Limitations
++
++- **Host DRAM buffer registration.** `hipFileBufRegister` rejects host memory
++  with error 5013 (`hipFileHipMemoryTypeInvalid`); current ROCm hipFile
++  supports device memory only, so VRAM is the supported path today.
++- **Filesystem support.** hipFile refuses filesystems it does not recognise as
++  AIS-capable. Set `HIPFILE_UNSUPPORTED_FILE_SYSTEMS=true` to allow them, for
++  example when running the unit test against a scratch directory that is not on
++  AIS-backed storage.
++- **Batch I/O.** Only the multi-threaded submission strategy exists today; see
++  the note on the future batch engine above.
++
++## Example Usage
++
++```cpp
++nixlAgentConfig cfg(true);
++nixlAgent agent("AisAgent", cfg);
++
++nixl_b_params_t params;
++params["mode"] = "mt";
++params["thread_count"] = "8";
++
++nixlBackendH *ais;
++nixl_status_t ret = agent.createBackend("AIS", params, ais);
++```
++
++A fuller end-to-end example, covering path-mode registration and read/write
++verification, lives in
++[`test/unit/plugins/ais/nixl_ais_test.cpp`](../../../test/unit/plugins/ais/nixl_ais_test.cpp).
++Only its VRAM buffers (`-v`, the default) work today. DRAM buffers (`-d`) and the
++path-mode smoke test, which registers host buffers and skips for now, need
++`DRAM_SEG` support. The path-mode smoke target can be overridden with the
++`NIXL_AIS_PATH_MODE_FILE` environment variable; it must name a regular file
++on a writable filesystem, never a raw block device.
++
++For the containerised ROCm build and an interactive `AIS` nixlbench run on an
++AMD GPU, see [`docs/rocm-ci.md`](../../../docs/rocm-ci.md).
+diff --git a/src/plugins/rocm_ais/ais_backend.cpp b/src/plugins/rocm_ais/ais_backend.cpp
+new file mode 100644
+index 00000000..093bd019
+--- /dev/null
++++ b/src/plugins/rocm_ais/ais_backend.cpp
+@@ -0,0 +1,264 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#include <cstdint>
++#include <exception>
++#include <memory>
++#include <system_error>
++#include <utility>
++#include <variant>
++
++#include <hip/hip_runtime.h>
++
++#include "ais_backend.h"
++#include "common/backend.h"
++#include "common/nixl_log.h"
++#include "file/file_utils.h"
++
++namespace {
++
++using nixl::rocm::ais::aisFileHandle;
++using nixl::rocm::ais::aisMemBuf;
++
++struct fileSegData {
++    std::shared_ptr<aisFileHandle> handle;
++    // The devId this descriptor registered under. Kept so deregisterMem can
++    // release a path-mode reservation: the fd no longer identifies it.
++    uint64_t dev_id;
++
++    fileSegData(std::shared_ptr<aisFileHandle> file_handle, uint64_t device_id)
++        : handle(std::move(file_handle)),
++          dev_id(device_id) {}
++};
++
++struct memSegData {
++    aisMemBuf buf;
++
++    memSegData(void *address, size_t buffer_size, int registration_flags)
++        : buf(address, buffer_size, registration_flags) {}
++};
++
++// DRAM_SEG descriptors (allow_dram only) are intentionally not registered with
++// hipFile: its host-buffer support is still in development, and registration
++// is optional for I/O. Until that support lands they carry no state.
++struct hostSegData {};
++
++// Registered-descriptor state. FILE_SEG descriptors share a refcounted hipFile
++// handle; VRAM_SEG descriptors own their pinned-buffer registration.
++class nixlAisMetadata : public nixlBackendMD {
++public:
++    nixlAisMetadata(std::shared_ptr<aisFileHandle> file_handle, uint64_t dev_id)
++        : nixlBackendMD(true),
++          data_(std::in_place_type<fileSegData>, std::move(file_handle), dev_id) {}
++
++    nixlAisMetadata(void *addr, size_t size, int flags)
++        : nixlBackendMD(true),
++          data_(std::in_place_type<memSegData>, addr, size, flags) {}
++
++    explicit nixlAisMetadata(hostSegData host) : nixlBackendMD(true), data_(host) {}
++
++    ~nixlAisMetadata() = default;
++
++    nixlAisMetadata(const nixlAisMetadata &) = delete;
++    nixlAisMetadata &
++    operator=(const nixlAisMetadata &) = delete;
++
++    std::variant<fileSegData, memSegData, hostSegData> data_;
++};
++
++} // namespace
++
++nixlAisEngine::nixlAisEngine(const nixlBackendInitParams *init_params)
++    : nixlBackendEngine(init_params),
++      allow_dram_(nixl::getBackendParamDefaulted(init_params->customParams, "allow_dram", false)) {}
++
++nixl_status_t
++nixlAisEngine::registerMem(const nixlBlobDesc &mem,
++                           const nixl_mem_t &nixl_mem,
++                           nixlBackendMD *&out) {
++    switch (nixl_mem) {
++    case FILE_SEG: {
++        auto reservation = path_mode_devids_.reserve(mem.devId, mem.metaInfo);
++        if (!reservation.ok()) {
++            NIXL_ERROR << "AIS: path-mode requires a unique devId per file (devId=" << mem.devId
++                       << " already registered)";
++            return NIXL_ERR_INVALID_PARAM;
++        }
++
++        // Path-mode metaInfo ("<modes>:<path>") opens and owns the fd here;
++        // anything else falls through to fd-in-devId with mem.devId as the fd.
++        nixl::FileFd file_fd;
++        try {
++            file_fd = nixl::FileFd(mem.devId, mem.metaInfo);
++        }
++        catch (const std::system_error &e) {
++            NIXL_ERROR << "AIS: path-mode open failed: " << e.what();
++            return NIXL_ERR_BACKEND;
++        }
++        int fd = file_fd.fd();
++
++        // Repeated registrations of the same fd share one hipFile handle; the
++        // map holds a weak reference so the last descriptor deregisters it.
++        std::shared_ptr<aisFileHandle> handle;
++        if (auto it = ais_file_map_.find(fd); it != ais_file_map_.end()) {
++            handle = it->second.lock();
++            if (!handle) {
++                ais_file_map_.erase(it);
++            }
++            // Cache hit: drop file_fd (~FileFd closes any duplicate owned fd).
++        }
++        if (!handle) {
++            try {
++                handle = std::make_shared<aisFileHandle>(std::move(file_fd));
++            }
++            catch (const std::exception &e) {
++                NIXL_ERROR << "AIS: failed to create file handle: " << e.what();
++                return NIXL_ERR_BACKEND;
++            }
++            ais_file_map_[fd] = handle;
++        }
++        out = new nixlAisMetadata(std::move(handle), mem.devId);
++        reservation.commit();
++        return NIXL_SUCCESS;
++    }
++
++    case VRAM_SEG: {
++        const hipError_t error_id = hipSetDevice(mem.devId);
++        if (error_id != hipSuccess) {
++            NIXL_ERROR << "AIS: error: hipSetDevice returned " << hipGetErrorString(error_id)
++                       << " for device ID " << mem.devId;
++            return NIXL_ERR_BACKEND;
++        }
++
++        try {
++            out = new nixlAisMetadata(reinterpret_cast<void *>(mem.addr), mem.len, 0);
++            return NIXL_SUCCESS;
++        }
++        catch (const std::exception &e) {
++            NIXL_ERROR << "AIS: failed to create memory buffer: " << e.what();
++            return NIXL_ERR_BACKEND;
++        }
++    }
++
++    case DRAM_SEG: {
++        if (!allow_dram_) {
++            NIXL_ERROR << "AIS: host memory (DRAM_SEG) is not supported yet";
++            return NIXL_ERR_NOT_SUPPORTED;
++        }
++        out = new nixlAisMetadata(hostSegData{});
++        return NIXL_SUCCESS;
++    }
++
++    case BLK_SEG:
++    case OBJ_SEG:
++        return NIXL_ERR_NOT_SUPPORTED;
++    }
++    return NIXL_ERR_BACKEND;
++}
++
++nixl_status_t
++nixlAisEngine::deregisterMem(nixlBackendMD *meta) {
++    std::unique_ptr<nixlAisMetadata> md(static_cast<nixlAisMetadata *>(meta));
++
++    if (auto *file_data = std::get_if<fileSegData>(&md->data_)) {
++        if (file_data->handle) {
++            // Read everything off the handle before md.reset() drops what may
++            // be the last reference to it.
++            const int key = file_data->handle->file_fd.fd();
++            const bool path_mode = !file_data->handle->file_fd.path().empty();
++            const uint64_t dev_id = file_data->dev_id;
++            md.reset(); // Release metadata first (drops this registration's ref).
++
++            auto it = ais_file_map_.find(key);
++            if (it != ais_file_map_.end() && it->second.expired()) {
++                ais_file_map_.erase(it);
++            }
++            // owned fds: closed by ~FileFd (RAII) on last shared_ptr drop.
++            if (path_mode) {
++                path_mode_devids_.release(dev_id);
++            }
++        }
++    }
++
++    return NIXL_SUCCESS;
++}
++
++nixl_status_t
++nixlAisEngine::prepXfer(const nixl_xfer_op_t &operation,
++                        const nixl_meta_dlist_t &local,
++                        const nixl_meta_dlist_t &remote,
++                        const std::string &remote_agent,
++                        nixlBackendReqH *&handle,
++                        const nixl_opt_b_args_t *opt_args) const {
++    const size_t buf_cnt = local.descCount();
++    const size_t file_cnt = remote.descCount();
++
++    if ((buf_cnt != file_cnt) || ((operation != NIXL_READ) && (operation != NIXL_WRITE))) {
++        NIXL_ERROR << "AIS: error: incorrect count or operation selection";
++        return NIXL_ERR_INVALID_PARAM;
++    }
++
++    // Exactly one side must be the file side; file-to-file has no meaning here.
++    const bool is_local_file = (local.getType() == FILE_SEG);
++    if (is_local_file == (remote.getType() == FILE_SEG)) {
++        NIXL_ERROR << "AIS: backend only supports I/O between memory and files";
++        return NIXL_ERR_INVALID_PARAM;
++    }
++    // Host buffers have no owning GPU; the caller's devId is not a device.
++    const bool is_host_mem = ((is_local_file ? remote.getType() : local.getType()) == DRAM_SEG);
++
++    std::vector<aisXferReq> reqs;
++    reqs.reserve(buf_cnt);
++    for (size_t i = 0; i < buf_cnt; i++) {
++        const nixlMetaDesc &mem_desc = is_local_file ? remote[i] : local[i];
++        const nixlMetaDesc &file_desc = is_local_file ? local[i] : remote[i];
++
++        void *base_addr = reinterpret_cast<void *>(mem_desc.addr);
++        if (!base_addr) {
++            return NIXL_ERR_INVALID_PARAM;
++        }
++
++        const auto *md = static_cast<const nixlAisMetadata *>(file_desc.metadataP);
++        if (!md) {
++            NIXL_ERROR << "AIS: missing FILE_SEG metadata at xfer time";
++            return NIXL_ERR_NOT_FOUND;
++        }
++        const auto *file_data = std::get_if<fileSegData>(&md->data_);
++        if (!file_data || !file_data->handle) {
++            NIXL_ERROR << "AIS: file metadata is not a FILE_SEG variant";
++            return NIXL_ERR_NOT_FOUND;
++        }
++
++        reqs.push_back(aisXferReq{base_addr,
++                                  mem_desc.len,
++                                  static_cast<size_t>(file_desc.addr),
++                                  file_data->handle->hip_fhandle,
++                                  (operation == NIXL_READ) ? hipFileBatchRead : hipFileBatchWrite,
++                                  is_host_mem ? -1 : static_cast<int>(mem_desc.devId)});
++    }
++
++    if (reqs.empty()) {
++        return NIXL_ERR_INVALID_PARAM;
++    }
++
++    return finalizePrep(std::move(reqs), handle);
++}
++
++nixl_status_t
++nixlAisEngine::queryMem(const nixl_reg_dlist_t &descs, std::vector<nixl_query_resp_t> &resp) const {
++    resp = nixl::queryFileInfoFromDescList(descs);
++    return NIXL_SUCCESS;
++}
+diff --git a/src/plugins/rocm_ais/ais_backend.h b/src/plugins/rocm_ais/ais_backend.h
+new file mode 100644
+index 00000000..1523510c
+--- /dev/null
++++ b/src/plugins/rocm_ais/ais_backend.h
+@@ -0,0 +1,146 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#ifndef NIXL_SRC_PLUGINS_ROCM_AIS_AIS_BACKEND_H
++#define NIXL_SRC_PLUGINS_ROCM_AIS_AIS_BACKEND_H
++
++#include <cstddef>
++#include <memory>
++#include <string>
++#include <unordered_map>
++#include <vector>
++
++#include <hipfile.h>
++
++#include <nixl.h>
++#include <nixl_types.h>
++
++#include "ais_utils.h"
++#include "backend/backend_engine.h"
++#include "file/file_path_mode.h"
++
++// One logical mem<->file I/O produced by the shared preparation path. The
++// concrete engines turn these into their own posted, pollable request handles.
++struct aisXferReq {
++    void *addr;
++    size_t size;
++    size_t file_offset;
++    hipFileHandle_t fh;
++    hipFileOpcode_t op;
++    // AMD GPUs are per-thread current, so each worker re-selects the device
++    // owning the buffer before issuing I/O. -1 means "host memory, no select".
++    int dev_id;
++};
++
++// Abstract base for the AIS (AMD Infinity Storage) backend's engines. It owns
++// everything that is independent of how I/O is submitted: the local-only
++// capability/connection/metadata overrides, the hipFile driver lifecycle,
++// memory and file registration (refcounted handle cache + buffer
++// RAII), queryMem, and the prepXfer preamble (validation + descriptor->aisXferReq
++// translation). The only engine-specific step in preparation is finalizePrep();
++// the concrete engines additionally implement the transfer-execution virtuals
++// (postXfer/checkXfer/releaseReqH) directly.
++//
++// Today the only leaf is nixlAisMtEngine (mode "mt"). A batch engine mirroring
++// GDS's cuFile batch path slots in alongside it as mode "batch" once hipFile's
++// batch API is adopted; finalizePrep is the hook it needs.
++class nixlAisEngine : public nixlBackendEngine {
++public:
++    explicit nixlAisEngine(const nixlBackendInitParams *init_params);
++
++    [[nodiscard]] bool
++    supportsNotif() const override {
++        return false;
++    }
++
++    [[nodiscard]] bool
++    supportsRemote() const override {
++        return false;
++    }
++
++    [[nodiscard]] bool
++    supportsLocal() const override {
++        return true;
++    }
++
++    // DRAM_SEG is not advertised until hipFile supports host buffers. Until
++    // then registerMem rejects it unless allow_dram_ is set.
++    [[nodiscard]] nixl_mem_list_t
++    getSupportedMems() const override {
++        return {VRAM_SEG, FILE_SEG};
++    }
++
++    [[nodiscard]] nixl_status_t
++    connect(const std::string &remote_agent) override {
++        return NIXL_SUCCESS;
++    }
++
++    [[nodiscard]] nixl_status_t
++    disconnect(const std::string &remote_agent) override {
++        return NIXL_SUCCESS;
++    }
++
++    [[nodiscard]] nixl_status_t
++    loadLocalMD(nixlBackendMD *input, nixlBackendMD *&output) override {
++        output = input;
++        return NIXL_SUCCESS;
++    }
++
++    [[nodiscard]] nixl_status_t
++    unloadMD(nixlBackendMD *input) override {
++        return NIXL_SUCCESS;
++    }
++
++    [[nodiscard]] nixl_status_t
++    registerMem(const nixlBlobDesc &mem, const nixl_mem_t &nixl_mem, nixlBackendMD *&out) override;
++    [[nodiscard]] nixl_status_t
++    deregisterMem(nixlBackendMD *meta) override;
++
++    // Shared: validates the request and translates descriptors into an
++    // aisXferReq list, then defers the concrete handle creation to finalizePrep.
++    [[nodiscard]] nixl_status_t
++    prepXfer(const nixl_xfer_op_t &operation,
++             const nixl_meta_dlist_t &local,
++             const nixl_meta_dlist_t &remote,
++             const std::string &remote_agent,
++             nixlBackendReqH *&handle,
++             const nixl_opt_b_args_t *opt_args = nullptr) const override;
++
++    [[nodiscard]] nixl_status_t
++    queryMem(const nixl_reg_dlist_t &descs, std::vector<nixl_query_resp_t> &resp) const override;
++
++    // postXfer / checkXfer / releaseReqH remain pure virtual here (inherited from
++    // nixlBackendEngine) and are implemented by the concrete engines.
++
++protected:
++    // The single backend-specific step of preparation: build a concrete,
++    // posted-ready request handle from the validated logical request list.
++    [[nodiscard]] virtual nixl_status_t
++    finalizePrep(std::vector<aisXferReq> &&reqs, nixlBackendReqH *&handle) const = 0;
++
++private:
++    nixl::rocm::ais::aisDriverHandle driver_;
++    // Keyed on the open fd (FileFd::fd()), not on the descriptor's devId: in
++    // path-mode devId is a caller-chosen key with no relation to any fd. Holds
++    // weak refs so the last registration of an fd drops the hipFile handle.
++    std::unordered_map<int, std::weak_ptr<nixl::rocm::ais::aisFileHandle>> ais_file_map_;
++    nixl::PathModeDevIdRegistry path_mode_devids_;
++    // Unadvertised "allow_dram" backend parameter, for testing hipFile's
++    // in-development host-buffer support. Off by default.
++    bool allow_dram_ = false;
++};
++
++#endif // NIXL_SRC_PLUGINS_ROCM_AIS_AIS_BACKEND_H
+diff --git a/src/plugins/rocm_ais/ais_mt_engine.cpp b/src/plugins/rocm_ais/ais_mt_engine.cpp
+new file mode 100644
+index 00000000..1629ff71
+--- /dev/null
++++ b/src/plugins/rocm_ais/ais_mt_engine.cpp
+@@ -0,0 +1,188 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#include <algorithm>
++#include <cerrno>
++#include <chrono>
++#include <string>
++#include <thread>
++#include <utility>
++
++#include <hip/hip_runtime.h>
++
++#include "ais_mt_engine.h"
++#include "common/backend.h"
++#include "common/nixl_log.h"
++
++size_t
++defaultAisMtThreadCount() noexcept {
++    static const size_t thread_count = std::max(1u, std::thread::hardware_concurrency() / 2);
++    return thread_count;
++}
++
++namespace {
++[[nodiscard]] size_t
++getThreadCount(const nixlBackendInitParams *init_params) {
++    nixl_b_params_t *params = init_params->customParams;
++    const size_t default_thread_count = defaultAisMtThreadCount();
++    const size_t count =
++        nixl::getBackendParamDefaulted(params, "thread_count", default_thread_count);
++    return (count > 0) ? count : default_thread_count;
++}
++
++// hipFileRead/hipFileWrite report failure two different ways (see hipfile.h):
++// -1 means a system error in errno, any other negative value is the negated
++// hipFileOpError_t. Reading errno for the second case prints whatever was left
++// there -- typically "Success", which is worse than no message at all.
++[[nodiscard]] std::string
++describeHipFileIoError(ssize_t rc) {
++    if (rc == -1) {
++        return "system error: " + nixl_strerror(errno);
++    }
++
++    const long err = -rc;
++    std::string desc = "hipFile error " + std::to_string(err);
++    // A driver error carries the real cause in the HIP runtime's error state.
++    if (err == hipFileHipDriverError) {
++        const hipError_t hip_err = hipPeekAtLastError();
++        desc += " (hipFileHipDriverError; hip error " + std::to_string(hip_err) + ": " +
++            hipGetErrorString(hip_err) + ")";
++    }
++    return desc;
++}
++
++void
++runHipFileOp(const aisXferReq *req, std::atomic<nixl_status_t> *overall_status) {
++    // hipFile I/O targets the buffer's owning GPU, and device selection is
++    // per-thread, so each worker selects it before issuing the transfer.
++    if (req->dev_id >= 0) {
++        const hipError_t dev_err = hipSetDevice(req->dev_id);
++        if (dev_err != hipSuccess) {
++            NIXL_ERROR << "AIS: hipSetDevice failed: " << hipGetErrorString(dev_err);
++            overall_status->store(NIXL_ERR_BACKEND);
++            return;
++        }
++    }
++
++    if ((req->op != hipFileBatchRead) && (req->op != hipFileBatchWrite)) {
++        overall_status->store(NIXL_ERR_INVALID_PARAM);
++        return;
++    }
++
++    // Like pread/pwrite, one hipFile call moves at most the kernel's
++    // MAX_RW_COUNT (just under 2 GiB) and returns the bytes it moved, so
++    // resubmit the remainder until the whole request is transferred.
++    size_t done = 0;
++    while (done < req->size) {
++        const size_t remaining = req->size - done;
++        const hoff_t file_offset = static_cast<hoff_t>(req->file_offset + done);
++        const hoff_t buffer_offset = static_cast<hoff_t>(done);
++
++        ssize_t nbytes = 0;
++        if (req->op == hipFileBatchRead) {
++            nbytes = hipFileRead(req->fh, req->addr, remaining, file_offset, buffer_offset);
++        } else {
++            nbytes = hipFileWrite(req->fh, req->addr, remaining, file_offset, buffer_offset);
++        }
++
++        if (nbytes < 0) {
++            const std::string err = describeHipFileIoError(nbytes);
++            NIXL_ERROR << "AIS: hipFile" << ((req->op == hipFileBatchRead) ? "Read" : "Write")
++                       << " failed after " << done << " out of " << req->size << " bytes: " << err;
++            overall_status->store(NIXL_ERR_BACKEND);
++            return;
++        }
++        if (nbytes == 0) {
++            NIXL_ERROR << "AIS: error: short "
++                       << ((req->op == hipFileBatchRead) ? "read: " : "write: ") << done
++                       << " out of " << req->size << " bytes - address=" << req->addr;
++            overall_status->store(NIXL_ERR_BACKEND);
++            return;
++        }
++        done += static_cast<size_t>(nbytes);
++    }
++}
++} // namespace
++
++nixlAisMtReqH::~nixlAisMtReqH() {
++    if (running_transfer.valid()) {
++        // TODO: A follow-up should make active release nonblocking. This wait
++        // preserves the original AIS mt-mode request-lifetime behavior.
++        running_transfer.wait();
++    }
++}
++
++nixlAisMtEngine::nixlAisMtEngine(const nixlBackendInitParams *init_params)
++    : nixlAisEngine(init_params),
++      executor_(std::make_unique<tf::Executor>(getThreadCount(init_params))) {
++    NIXL_DEBUG << "AIS: thread count=" << executor_->num_workers();
++}
++
++nixl_status_t
++nixlAisMtEngine::finalizePrep(std::vector<aisXferReq> &&reqs, nixlBackendReqH *&handle) const {
++    if (reqs.empty()) {
++        return NIXL_ERR_INVALID_PARAM;
++    }
++
++    auto ais_handle = std::make_unique<nixlAisMtReqH>();
++    ais_handle->request_list = std::move(reqs);
++
++    // One task per request, matching GDS_MT.
++    // Any failure leaves overall_status set to an error. If multiple requests
++    // fail, the last task to write to overall_status is kept.
++    for (aisXferReq &req : ais_handle->request_list) {
++        aisXferReq *captured_req = &req;
++        ais_handle->taskflow.emplace(
++            [captured_req, overall_status = &ais_handle->overall_status]() {
++                runHipFileOp(captured_req, overall_status);
++            });
++    }
++
++    handle = ais_handle.release();
++    return NIXL_SUCCESS;
++}
++
++nixl_status_t
++nixlAisMtEngine::postXfer(const nixl_xfer_op_t &operation,
++                          const nixl_meta_dlist_t &local,
++                          const nixl_meta_dlist_t &remote,
++                          const std::string &remote_agent,
++                          nixlBackendReqH *&handle,
++                          const nixl_opt_b_args_t *opt_args) const {
++    auto *ais_handle = static_cast<nixlAisMtReqH *>(handle);
++
++    ais_handle->overall_status.store(NIXL_SUCCESS);
++    ais_handle->running_transfer = executor_->run(ais_handle->taskflow);
++    return NIXL_IN_PROG;
++}
++
++nixl_status_t
++nixlAisMtEngine::checkXfer(nixlBackendReqH *handle) const {
++    auto *ais_handle = static_cast<nixlAisMtReqH *>(handle);
++    if (ais_handle->running_transfer.wait_for(std::chrono::seconds(0)) !=
++        std::future_status::ready) {
++        return NIXL_IN_PROG;
++    }
++    ais_handle->running_transfer.get();
++
++    return ais_handle->overall_status.load();
++}
++
++nixl_status_t
++nixlAisMtEngine::releaseReqH(nixlBackendReqH *handle) const {
++    delete static_cast<nixlAisMtReqH *>(handle);
++    return NIXL_SUCCESS;
++}
+diff --git a/src/plugins/rocm_ais/ais_mt_engine.h b/src/plugins/rocm_ais/ais_mt_engine.h
+new file mode 100644
+index 00000000..71c926e2
+--- /dev/null
++++ b/src/plugins/rocm_ais/ais_mt_engine.h
+@@ -0,0 +1,76 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#ifndef NIXL_SRC_PLUGINS_ROCM_AIS_AIS_MT_ENGINE_H
++#define NIXL_SRC_PLUGINS_ROCM_AIS_AIS_MT_ENGINE_H
++
++#include <atomic>
++#include <cstddef>
++#include <future>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include <taskflow/taskflow.hpp>
++
++#include "ais_backend.h"
++
++[[nodiscard]] size_t
++defaultAisMtThreadCount() noexcept;
++
++class nixlAisMtReqH : public nixlBackendReqH {
++public:
++    ~nixlAisMtReqH() override;
++
++    std::vector<aisXferReq> request_list;
++    tf::Taskflow taskflow;
++    std::future<void> running_transfer;
++    std::atomic<nixl_status_t> overall_status{NIXL_SUCCESS};
++};
++
++// "AIS" backend, mode "mt": one blocking hipFileRead/hipFileWrite per request, run
++// across a TaskFlow executor. Only this engine pulls in TaskFlow.
++//
++// Inherits from nixlAisEngine (see ais_backend.h): registerMem/deregisterMem,
++// queryMem, the hipFile driver lifecycle, and the prepXfer preamble (validation
++// + descriptor->aisXferReq, which then calls finalizePrep below). This class
++// only implements the transfer mechanism: finalizePrep + postXfer/checkXfer/
++// releaseReqH.
++class nixlAisMtEngine : public nixlAisEngine {
++public:
++    explicit nixlAisMtEngine(const nixlBackendInitParams *init_params);
++
++    [[nodiscard]] nixl_status_t
++    postXfer(const nixl_xfer_op_t &operation,
++             const nixl_meta_dlist_t &local,
++             const nixl_meta_dlist_t &remote,
++             const std::string &remote_agent,
++             nixlBackendReqH *&handle,
++             const nixl_opt_b_args_t *opt_args = nullptr) const override;
++    [[nodiscard]] nixl_status_t
++    checkXfer(nixlBackendReqH *handle) const override;
++    [[nodiscard]] nixl_status_t
++    releaseReqH(nixlBackendReqH *handle) const override;
++
++protected:
++    [[nodiscard]] nixl_status_t
++    finalizePrep(std::vector<aisXferReq> &&reqs, nixlBackendReqH *&handle) const override;
++
++private:
++    std::unique_ptr<tf::Executor> executor_;
++};
++
++#endif // NIXL_SRC_PLUGINS_ROCM_AIS_AIS_MT_ENGINE_H
+diff --git a/src/plugins/rocm_ais/ais_plugin.cpp b/src/plugins/rocm_ais/ais_plugin.cpp
+new file mode 100644
+index 00000000..82975709
+--- /dev/null
++++ b/src/plugins/rocm_ais/ais_plugin.cpp
+@@ -0,0 +1,99 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
++ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <exception>
++#include <string>
++
++#include "ais_mt_engine.h"
++#include "backend/backend_plugin.h"
++#include "common/backend.h"
++#include "common/nixl_log.h"
++
++namespace {
++[[nodiscard]] nixl_b_params_t
++getAisBackendOptions() {
++    return {{"mode", "mt"}, {"thread_count", std::to_string(defaultAisMtThreadCount())}};
++}
++
++[[nodiscard]] nixlBackendEngine *
++createAisEngine(const nixlBackendInitParams *init_params) {
++    try {
++        const std::string mode =
++            nixl::getBackendParamDefaulted(init_params->customParams, "mode", std::string("mt"));
++        if (mode == "mt") {
++            return new nixlAisMtEngine(init_params);
++        }
++
++        // Batch support is coming soon; it will be selected with mode=batch.
++        NIXL_ERROR << "AIS: invalid mode '" << mode << "'; expected 'mt'";
++        return nullptr;
++    }
++    catch (const std::exception &e) {
++        NIXL_ERROR << "Failed to create AIS engine: " << e.what();
++        return nullptr;
++    }
++}
++
++void
++destroyAisEngine(nixlBackendEngine *engine) {
++    delete engine;
++}
++
++[[nodiscard]] const char *
++getAisPluginName() {
++    return "AIS";
++}
++
++[[nodiscard]] const char *
++getAisPluginVersion() {
++    return "0.1.0";
++}
++
++// DRAM_SEG is not advertised until hipFile supports host buffers.
++[[nodiscard]] nixl_mem_list_t
++getAisBackendMems() {
++    return {VRAM_SEG, FILE_SEG};
++}
++
++[[nodiscard]] nixlBackendPlugin *
++getAisPlugin() {
++    static nixlBackendPlugin plugin = {NIXL_PLUGIN_API_VERSION,
++                                       createAisEngine,
++                                       destroyAisEngine,
++                                       getAisPluginName,
++                                       getAisPluginVersion,
++                                       getAisBackendOptions,
++                                       getAisBackendMems};
++    return &plugin;
++}
++} // namespace
++
++#ifdef STATIC_PLUGIN_AIS
++[[nodiscard]] nixlBackendPlugin *
++createStaticAISPlugin() {
++    return getAisPlugin();
++}
++#else
++extern "C" [[nodiscard]] NIXL_PLUGIN_EXPORT nixlBackendPlugin *
++nixl_plugin_init() {
++    return getAisPlugin();
++}
++
++extern "C" NIXL_PLUGIN_EXPORT void
++nixl_plugin_fini() {}
++#endif
+diff --git a/src/plugins/rocm_ais/ais_utils.cpp b/src/plugins/rocm_ais/ais_utils.cpp
+new file mode 100644
+index 00000000..5144cd6c
+--- /dev/null
++++ b/src/plugins/rocm_ais/ais_utils.cpp
+@@ -0,0 +1,75 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#include <stdexcept>
++#include <string>
++#include <utility>
++
++#include "ais_utils.h"
++#include "common/nixl_log.h"
++
++namespace nixl::rocm::ais {
++
++aisDriverHandle::aisDriverHandle() {
++    const hipFileError_t status = hipFileDriverOpen();
++    if (status.err != hipFileSuccess) {
++        throw std::runtime_error("AIS: error initializing AMD Infinity Storage driver: error=" +
++                                 std::to_string(status.err));
++    }
++}
++
++aisDriverHandle::~aisDriverHandle() {
++    (void)hipFileDriverClose();
++}
++
++aisMemBuf::aisMemBuf(void *ptr, size_t sz, int flags) : base_(ptr) {
++    const hipFileError_t status = hipFileBufRegister(ptr, sz, flags);
++    if (status.err != hipFileSuccess) {
++        NIXL_WARN << "AIS: buffer registration failed, continuing unregistered: err=" << status.err;
++        return;
++    }
++    registered_ = true;
++}
++
++aisMemBuf::~aisMemBuf() {
++    if (registered_) {
++        const hipFileError_t status = hipFileBufDeregister(base_);
++        if (status.err != hipFileSuccess) {
++            NIXL_WARN << "AIS: warning: deregistering buffer: error=" << status.err
++                      << " ptr=" << base_;
++        }
++    }
++}
++
++aisFileHandle::aisFileHandle(nixl::FileFd &&fd) : file_fd(std::move(fd)) {
++    hipFileDescr_t descr = {};
++    descr.handle.fd = file_fd.fd();
++    descr.type = hipFileHandleTypeOpaqueFD;
++
++    const hipFileError_t status = hipFileHandleRegister(&hip_fhandle, &descr);
++    if (status.err != hipFileSuccess) {
++        // ~FileFd as the exception unwinds closes the owned fd if any.
++        throw std::runtime_error("AIS: file register error: error=" + std::to_string(status.err) +
++                                 ", fd=" + std::to_string(file_fd.fd()));
++    }
++}
++
++aisFileHandle::~aisFileHandle() {
++    (void)hipFileHandleDeregister(hip_fhandle);
++    // ~FileFd closes the fd if path-mode owned it.
++}
++
++} // namespace nixl::rocm::ais
+diff --git a/src/plugins/rocm_ais/ais_utils.h b/src/plugins/rocm_ais/ais_utils.h
+new file mode 100644
+index 00000000..79d8ce05
+--- /dev/null
++++ b/src/plugins/rocm_ais/ais_utils.h
+@@ -0,0 +1,86 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ * http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++#ifndef NIXL_SRC_PLUGINS_ROCM_AIS_AIS_UTILS_H
++#define NIXL_SRC_PLUGINS_ROCM_AIS_AIS_UTILS_H
++
++#include <cstddef>
++
++#include <fcntl.h>
++#include <unistd.h>
++
++#include <hipfile.h>
++
++#include <nixl.h>
++
++#include "file/file_path_mode.h"
++
++namespace nixl::rocm::ais {
++
++// RAII wrappers around the hipFile resources shared by the AIS engines. Each
++// type registers in its constructor and deregisters in its destructor, so the
++// engines never hand-manage hipFile lifetimes.
++
++// Owns the registered hipFile handle together with the nixl::FileFd it was
++// built from. FileFd covers both registration modes: it closes the fd on
++// destruction when path-mode opened it, and leaves a caller-supplied
++// fd-in-devId alone.
++class aisFileHandle {
++public:
++    explicit aisFileHandle(nixl::FileFd &&fd);
++    ~aisFileHandle();
++
++    aisFileHandle(const aisFileHandle &) = delete;
++    aisFileHandle &
++    operator=(const aisFileHandle &) = delete;
++    aisFileHandle(aisFileHandle &&) = delete;
++    aisFileHandle &
++    operator=(aisFileHandle &&) = delete;
++
++    nixl::FileFd file_fd;
++    hipFileHandle_t hip_fhandle{nullptr};
++};
++
++class aisMemBuf {
++public:
++    aisMemBuf(void *ptr, size_t sz, int flags = 0);
++    ~aisMemBuf();
++
++    aisMemBuf(const aisMemBuf &) = delete;
++    aisMemBuf &
++    operator=(const aisMemBuf &) = delete;
++    aisMemBuf(aisMemBuf &&) = delete;
++    aisMemBuf &
++    operator=(aisMemBuf &&) = delete;
++
++private:
++    void *base_{nullptr};
++    bool registered_{false};
++};
++
++class aisDriverHandle {
++public:
++    aisDriverHandle();
++    ~aisDriverHandle();
++
++    aisDriverHandle(const aisDriverHandle &) = delete;
++    aisDriverHandle &
++    operator=(const aisDriverHandle &) = delete;
++};
++
++} // namespace nixl::rocm::ais
++
++#endif // NIXL_SRC_PLUGINS_ROCM_AIS_AIS_UTILS_H
+diff --git a/src/plugins/rocm_ais/meson.build b/src/plugins/rocm_ais/meson.build
+new file mode 100644
+index 00000000..8d19d7cc
+--- /dev/null
++++ b/src/plugins/rocm_ais/meson.build
+@@ -0,0 +1,107 @@
++# SPDX-FileCopyrightText: Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
++# SPDX-License-Identifier: Apache-2.0
++#
++# Licensed under the Apache License, Version 2.0 (the "License");
++# you may not use this file except in compliance with the License.
++# You may obtain a copy of the License at
++#
++# http://www.apache.org/licenses/LICENSE-2.0
++#
++# Unless required by applicable law or agreed to in writing, software
++# distributed under the License is distributed on an "AS IS" BASIS,
++# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++# See the License for the specific language governing permissions and
++# limitations under the License.
++
++# AIS (AMD Infinity Storage) plugin. The abstract base engine (nixlAisEngine)
++# is compiled once into ais_common_lib. The single "AIS" plugin links the
++# concrete engines and selects one from its "mode" parameter, like "GDS". Today
++# the only mode is "mt"; a hipFile batch engine slots in alongside it later.
++
++# hipFile calls are issued against HIP device memory, so the HIP runtime is
++# required even for the registration-only paths. rocm_dep also fixes the prefix
++# (-Drocm_path), and hipFile ships inside the ROCm install, so look for it there
++# rather than resolving a prefix again.
++if not rocm_dep.found()
++    subdir_done()
++endif
++
++# hipFile is a hard prerequisite: without it no AIS target is produced at all.
++# An explicit -Denable_plugins=AIS therefore fails loudly rather than
++# silently building nothing, mirroring the HIP check in ../meson.build. On an
++# autodetected build a missing hipFile just skips the plugin, since ROCm has
++# other uses in this tree (UCX, libfabric) that do not need it.
++hipfile_lib_path = rocm_path + '/lib'
++hipfile_lib_check = cpp.find_library('hipfile', dirs: [hipfile_lib_path], required: false)
++if not hipfile_lib_check.found() or not cpp.has_header('hipfile.h', include_directories : rocm_inc)
++    if is_explicit_enable
++        error('AIS plugin requested but hipFile not found under ' + rocm_path)
++    endif
++    subdir_done()
++endif
++hipfile_dep = declare_dependency(
++    dependencies: hipfile_lib_check,
++    link_args: ['-Wl,-rpath,' + hipfile_lib_path],
++    include_directories: rocm_inc)
++message('Found hipFile at: ' + rocm_path)
++
++ais_common_incs = [nixl_inc_dirs, utils_inc_dirs]
++# AIS base engine deps exclude TaskFlow because the common registration and
++# metadata path does not create workers.
++ais_common_deps = [nixl_infra, nixl_common_dep, rocm_dep, hipfile_dep, file_utils_interface]
++
++# AIS base engine (nixlAisEngine) + utils compiled exactly once (PIC) so it can
++# be embedded into a shared plugin or linked statically into the core without
++# duplicate symbols. No TaskFlow here.
++ais_common_lib = static_library('ais_common',
++    'ais_utils.cpp', 'ais_utils.h',
++    'ais_backend.cpp', 'ais_backend.h',
++    dependencies: ais_common_deps,
++    include_directories: ais_common_incs,
++    pic: true,
++    install: false)
++
++ais_common_dep = declare_dependency(
++    link_with: ais_common_lib,
++    dependencies: ais_common_deps,
++    include_directories: ais_common_incs)
++
++# "AIS" plugin; "mode" selects the engine (today only mt: per-request TaskFlow).
++if enabled_plugins.get('AIS')
++    if not taskflow_proj.found()
++        if is_explicit_enable
++            error('AIS plugin requested but Taskflow dependency not found')
++        endif
++        # Otherwise silently skip building the AIS plugin.
++    else
++        ais_sources = ['ais_plugin.cpp', 'ais_mt_engine.cpp', 'ais_mt_engine.h']
++        ais_deps = [ais_common_dep, taskflow_proj, thread_dep]
++        if 'AIS' in static_plugins
++            ais_backend_lib = static_library('AIS',
++                ais_sources,
++                dependencies: ais_deps,
++                include_directories: ais_common_incs,
++                install: false,
++                name_prefix: 'libplugin_')  # Custom prefix for plugin libraries
++        else
++            ais_backend_lib = shared_library('AIS',
++                ais_sources,
++                dependencies: ais_deps,
++                include_directories: ais_common_incs,
++                install: true,
++                cpp_args: ['-fPIC'],
++                name_prefix: 'libplugin_',  # Custom prefix for plugin libraries
++                install_dir: plugin_install_dir,
++                install_rpath: '$ORIGIN/..')
++            if get_option('buildtype') == 'debug'
++                run_command('sh', '-c',
++                    'echo "AIS=' + ais_backend_lib.full_path() + '" >> ' + plugin_build_dir + '/pluginlist',
++                    check: true
++                )
++            endif
++        endif
++        ais_backend_interface = declare_dependency(
++            link_with: ais_backend_lib,
++            dependencies: [taskflow_proj, thread_dep])
++    endif
++endif

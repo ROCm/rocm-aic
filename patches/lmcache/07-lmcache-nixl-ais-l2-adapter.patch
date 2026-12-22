@@ -6,14 +6,14 @@ index 0e04d918..a28ac7c5 100644
      "GDS",
      "GDS_MT",
      "POSIX",
-+    "AIS_MT",
++    "AIS",
      "HF3FS",
      "OBJ",
      "AZURE_BLOB",
      "IBM_SCALE",
  )
 -_FILE_BACKENDS = ("GDS", "GDS_MT", "POSIX", "HF3FS", "IBM_SCALE")
-+_FILE_BACKENDS = ("GDS", "GDS_MT", "POSIX", "HF3FS", "AIS_MT", "IBM_SCALE")
++_FILE_BACKENDS = ("GDS", "GDS_MT", "POSIX", "HF3FS", "AIS", "IBM_SCALE")
  
  
  class NixlStoreL2AdapterConfig(L2AdapterConfigBase):
@@ -35,7 +35,7 @@ index 3836e78f..04a29468 100644
 +
 +def test_nixl_store_adapter_requires_l1_memory_desc():
 +    config = NixlStoreL2AdapterConfig(
-+        backend="AIS_MT",
++        backend="AIS",
 +        backend_params={"file_path": "/tmp", "use_direct_io": "true"},
 +        pool_size=1,
 +    )

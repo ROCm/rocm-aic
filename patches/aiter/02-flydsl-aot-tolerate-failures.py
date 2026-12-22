@@ -46,10 +46,12 @@ if not os.path.isfile(target):
 
 src = open(target).read()
 
+# v0.1.31 wraps the call over three lines and chains the first failure
+# (`) from first_error`); earlier releases have it on one line with no cause.
 assert_pattern = re.compile(
-    r"^( *)raise AssertionError\("
+    r"^( *)raise AssertionError\(\s*"
     r"(f\"\[aiter\] FlyDSL AOT failures: \{'; '\.join\(errors\)\}\")"
-    r"\)\n",
+    r"\s*\)( from \w+)?\n",
     re.MULTILINE,
 )
 
@@ -64,13 +66,13 @@ if len(matches) != 1 or not re.search(r"^import os$", src, re.MULTILINE):
     )
     sys.exit(1)
 
-indent, expr = matches[0]
+indent, expr, cause = matches[0]
 replacement = (
     f"{indent}_aic_msg = {expr}\n"
     f'{indent}if os.environ.get("AITER_FLYDSL_AOT_TOLERATE_FAILURES") == "1":\n'
     f'{indent}    print("[aiter] WARNING (tolerated): " + _aic_msg, flush=True)\n'
     f"{indent}else:\n"
-    f"{indent}    raise AssertionError(_aic_msg)\n"
+    f"{indent}    raise AssertionError(_aic_msg){cause}\n"
 )
 src = assert_pattern.sub(lambda _m: replacement, src, count=1)
 

@@ -347,8 +347,8 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 # =============================================================================
 # torchvision source build — must compile against our source-built PyTorch.
-# pytorch/vision has no v0.30 tag yet (the series that pairs with torch 2.15),
-# so TORCHVISION_REF is the newest release tag.
+# pytorch/vision has no tag yet for the series that pairs with torch 2.15 or
+# 2.16, so TORCHVISION_REF is the newest release tag.
 # =============================================================================
 FROM build_pytorch AS build_torchvision
 
@@ -511,7 +511,8 @@ RUN chmod +x /tmp/nixl-scripts/clone-nixl.sh && \
     rm -rf /tmp/nixl-patches /tmp/nixl-scripts
 
 # NIXL build, mandatory-plugin checks and the nixl-rocm wheel.  The patched
-# checkout has native HIP + the AIS_MT plugin (nixl-rocm-ais-mt.patch).
+# checkout has upstream's AIS plugin (01-nixl-rocm-ais-backend.patch), which
+# -Drocm_path switches on.
 # hadolint ignore=SC3054,SC3030,SC3060
 RUN --mount=type=cache,target=/root/.cache/pip \
     set -eu; \
@@ -523,7 +524,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     export LD_LIBRARY_PATH="${libdir}:${prefix}/lib:/opt/rocnixl-ucx/lib:${LD_LIBRARY_PATH:-}"; \
     meson_args=( \
         -Dwheel_variant=rocm \
-        -Drocm_ais_path=/opt/rocm \
+        -Drocm_path=/opt/rocm \
         -Ducx_path=/opt/rocnixl-ucx \
         -Ddisable_gds_backend=true \
         -Dbuild_tests=false \
@@ -545,16 +546,21 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     fi; \
     plugin_dir="${libdir}/plugins"; \
     if [ ! -d "${plugin_dir}" ]; then plugin_dir="${prefix}/lib/nixl/plugins"; fi; \
-    # AIS_MT (LMCache's l2-adapter backend) is mandatory; its absence means
-    # hipFile was not found at NIXL build time.
-    ais_plugin="$(find build -name libplugin_AIS_MT.so -print -quit)"; \
+    # AIS (LMCache's l2-adapter backend) is mandatory; its absence means HIP
+    # or hipFile was not found under /opt/rocm at NIXL build time.
+    ais_plugin="$(find build -name libplugin_AIS.so -print -quit)"; \
     if [ -z "${ais_plugin}" ]; then \
-        echo "ERROR: libplugin_AIS_MT.so not built (hipFile missing at NIXL build time?)" >&2; exit 1; \
+        echo "ERROR: libplugin_AIS.so not built (HIP or hipFile missing at NIXL build time?)" >&2; exit 1; \
     fi; \
     echo "PASS: ${ais_plugin}"; \
     # The Prometheus telemetry exporter is mandatory too.  NIXL builds it only
-    # when its prometheus-cpp CMake subproject resolves.
+    # when its prometheus-cpp CMake subproject resolves.  Since v1.6.0 the
+    # exporter NIXL_TELEMETRY_EXPORTER=prometheus loads is the multi-process
+    # one, prometheus_mp; the single-process plugin of that name is gone.
     prom_plugin="$(find build -name libtelemetry_exporter_prometheus.so -print -quit)"; \
+    if [ -z "${prom_plugin}" ]; then \
+        prom_plugin="$(find build -name libtelemetry_exporter_prometheus_mp.so -print -quit)"; \
+    fi; \
     if [ -z "${prom_plugin}" ]; then \
         echo "ERROR: prometheus telemetry exporter plugin NOT built (prometheus-cpp subproject unavailable at NIXL build time); this build is not permitted without it" >&2; exit 1; \
     fi; \
@@ -562,7 +568,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     # The plugin loads the prometheus-cpp/civetweb shared libs of the CMake
     # subproject at runtime.  NIXL refs whose `ninja install` leaves them in the
     # build tree need them copied to a dir on the runtime LD_LIBRARY_PATH
-    # (v1.5.2 installs them itself, as libcore/libpull).
+    # (v1.5.2 and v1.6.0 install them themselves, as libcore/libpull).
     install -Dm0755 "${prom_plugin}" "${plugin_dir}/$(basename "${prom_plugin}")"; \
     find build \( -name 'libprometheus-cpp*.so*' -o -name 'libcivetweb*.so*' \) \
         -exec install -Dm0755 -t "${libdir}" {} +; \
@@ -1001,7 +1007,7 @@ ENV PIP_ROOT_USER_ACTION=ignore \
 #     the signal ring of cross-process GPU events, which both images replace
 #     with a producer-side sync (docker/lmcache/rocm_event_ipc_patch.py).
 #   - NIXL is the nixl_rocm wheel rather than the /opt/nixl install, and there
-#     is no UCX: the POSIX and AIS_MT plugins load, the UCX one does not.
+#     is no UCX: the POSIX and AIS plugins load, the UCX one does not.
 # =============================================================================
 FROM runtime-os AS runtime-from-wheels
 
