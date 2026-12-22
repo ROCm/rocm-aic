@@ -576,8 +576,9 @@ cache in `source="device"`, so it repeats the two cache series of
 
 On SPUR (`AIC_SPUR_CLUSTER=1`) the job scripts' `start_monitoring` never starts
 alloy, hsa-snoop or nvme-exporter, whatever the mode: the cluster's Docker authz
-plugin refuses their docker-socket mount, `privileged: true` and `SYS_ADMIN`
-respectively, and one refused container would fail the whole `compose up`.
+plugin refuses alloy's docker-socket mount and nvme-exporter's `SYS_ADMIN`, and
+one refused container would fail the whole `compose up`. hsa-snoop is left out
+because it needs the host PID namespace (see below).
 
 `AIC_EXPORTERS` is read by the Slurm jobs (`monitoring/monitoring-lib.sh`), which
 turn it into the profiles above. The local `up-*` targets do not read it: they
@@ -607,9 +608,15 @@ counters when run with `--ais-snoop`, which the compose command does not pass.
 | Host PID | `host` | **Default.** The only mode that exports kernel-launch, duration and SDMA metrics: the amdgpu kprobe reports host PIDs and hsa-snoop reads each ring through `/proc/<pid>` |
 | Container PID | `container:${AIC_STACK}-lmcache` | Where `--pid=host` is refused (the SPUR default, set by make for its own stack and resolved on the node by `monitoring-lib.sh` for a job's). Since v1.10.1 a queue whose pid is invisible in the joined namespace is dropped at its first unreadable poll, so `hsa_active_queues` settles back to 0 and no `hsa_queue_info` survives: no usable per-process series at all |
 
-> **SPUR authz note:** the SPUR cluster's Docker authz plugin blocks `--pid=host`
-> and `privileged: true`, so hsa-snoop does not run on SPUR at all; the SPUR job
-> scripts skip it.
+> **SPUR authz note:** the SPUR cluster's Docker authz plugin blocks `--pid=host`,
+> so hsa-snoop has nothing to report on SPUR; the SPUR job scripts skip it.
+
+hsa-snoop is not privileged. It runs as root with `SYS_PTRACE` as its only
+capability, `no-new-privileges`, and `apparmor:unconfined`: Docker's default
+AppArmor profile denies the write to `/sys/kernel/tracing/kprobe_events` that
+installs the kprobe. Without `SYS_ADMIN` a ring's physical address is not
+resolved: the `ring_phys` label of `hsa_queue_info` reads `0x0`, as it already
+does for the VRAM-backed rings ROCm 10.2 allocates.
 
 hsa-snoop reads the host's tracefs through bind mounts but is itself on the
 `aic` bridge, so Prometheus scrapes it by container name

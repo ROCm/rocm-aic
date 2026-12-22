@@ -19,6 +19,8 @@ name: rocm-aic - Self Hosted - Cliff Test
 
 on:
   workflow_dispatch:
+  # zizmor: ignore[dangerous-triggers] the authorize job runs only for a
+  # commenter with write, maintain or admin permission on the repository.
   issue_comment:
     types: [created]
 
@@ -26,9 +28,11 @@ jobs:
   # Validate /run-cliff slash command on PRs; skipped for other triggers
   authorize:
     if: >
-      github.event_name != 'issue_comment' || (
-        github.event.issue.pull_request != null &&
-        contains(github.event.comment.body, '/run-cliff')
+      github.repository == 'ROCm/rocm-aic' && (
+        github.event_name != 'issue_comment' || (
+          github.event.issue.pull_request != null &&
+          contains(github.event.comment.body, '/run-cliff')
+        )
       )
     runs-on: ubuntu-24.04
     permissions:

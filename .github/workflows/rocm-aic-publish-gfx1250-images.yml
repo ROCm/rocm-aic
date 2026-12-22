@@ -58,6 +58,7 @@ env:
 
 jobs:
   publish:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Bake and push the gfx1250 stack
     runs-on: ubuntu-24.04
     timeout-minutes: 350

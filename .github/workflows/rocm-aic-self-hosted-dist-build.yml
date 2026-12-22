@@ -2,6 +2,8 @@ name: rocm-aic - Self Hosted - Dist Build
 
 on:
   workflow_dispatch:
+  # zizmor: ignore[dangerous-triggers] the authorize job runs only for a
+  # commenter with write, maintain or admin permission on the repository.
   issue_comment:
     types: [created]
 
@@ -23,10 +25,12 @@ jobs:
   # stage appended; it is NOT excluded, but distinguished via run_accuracy below.
   authorize:
     if: >
-      github.event_name != 'issue_comment' || (
-        github.event.issue.pull_request != null &&
-        contains(github.event.comment.body, '/run-ci') &&
-        !contains(github.event.comment.body, '/run-ci-fast')
+      github.repository == 'ROCm/rocm-aic' && (
+        github.event_name != 'issue_comment' || (
+          github.event.issue.pull_request != null &&
+          contains(github.event.comment.body, '/run-ci') &&
+          !contains(github.event.comment.body, '/run-ci-fast')
+        )
       )
     runs-on: ubuntu-24.04
     permissions:

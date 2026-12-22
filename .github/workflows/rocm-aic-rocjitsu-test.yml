@@ -53,6 +53,7 @@ permissions:
 
 jobs:
   rocjitsu-test:
+    if: github.repository == 'ROCm/rocm-aic'
     name: Boot rocjitsu VM and verify gfx1250 GPU visibility
     runs-on: ubuntu-24.04
     timeout-minutes: 300

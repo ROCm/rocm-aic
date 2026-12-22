@@ -47,6 +47,7 @@ jobs:
   check-published:
     name: Check the wheel run published
     if: >
+      github.repository == 'ROCm/rocm-aic' &&
       github.event_name == 'workflow_run' &&
       github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
@@ -80,6 +81,7 @@ jobs:
     # Only after a run that published, or on manual dispatch (which skips
     # check-published, hence !cancelled()).
     if: >
+      github.repository == 'ROCm/rocm-aic' &&
       !cancelled() && (
         github.event_name == 'workflow_dispatch' ||
         needs.check-published.outputs.published == 'true'

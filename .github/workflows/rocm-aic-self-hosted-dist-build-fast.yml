@@ -23,6 +23,8 @@ on:
         description: "Cancel one orphaned SPUR Slurm job instead of running CI"
         required: false
         type: string
+  # zizmor: ignore[dangerous-triggers] the authorize job runs only for a
+  # commenter with write, maintain or admin permission on the repository.
   issue_comment:
     types: [created]
 
@@ -34,7 +36,7 @@ concurrency:
 
 jobs:
   cleanup-orphan:
-    if: github.event_name == 'workflow_dispatch' && inputs.cancel_slurm_job != ''
+    if: github.repository == 'ROCm/rocm-aic' && github.event_name == 'workflow_dispatch' && inputs.cancel_slurm_job != ''
     runs-on: [self-hosted, rocm-aic-cicd]
     timeout-minutes: 5
     env:
@@ -77,6 +79,7 @@ jobs:
   # /run-ci-fast or a fast-path comment also fires the full multi-arch gate.
   authorize:
     if: >-
+      github.repository == 'ROCm/rocm-aic' &&
       (github.event_name != 'workflow_dispatch' || inputs.cancel_slurm_job == '') &&
       (github.event_name != 'issue_comment' || (
         github.event.issue.pull_request != null &&

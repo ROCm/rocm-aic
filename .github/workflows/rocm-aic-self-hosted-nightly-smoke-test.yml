@@ -14,6 +14,8 @@
 name: rocm-aic - Self Hosted - Nightly Smoke Test
 
 on:
+  # zizmor: ignore[dangerous-triggers] the chain starts at the scheduled
+  # Nightly Dist Build, which no pull request can trigger.
   workflow_run:
     workflows: ["rocm-aic - Self Hosted - Nightly Dist Build"]
     types: [completed]
@@ -22,7 +24,7 @@ permissions: {}
 
 jobs:
   smoke-test:
-    if: github.event.workflow_run.conclusion == 'success'
+    if: github.repository == 'ROCm/rocm-aic' && github.event.workflow_run.conclusion == 'success'
     runs-on: [self-hosted, rocm-aic-cicd]
     timeout-minutes: 60
     env:

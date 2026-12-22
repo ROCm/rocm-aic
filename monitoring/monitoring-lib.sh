@@ -271,8 +271,10 @@ start_monitoring() {
             || log "monitoring: WARN spur override ${_spur_override} not found"
         # No override can make these acceptable to spur-authz, and one refused
         # container fails the whole `compose up`, leaving no Prometheus at all:
-        # alloy bind-mounts the docker socket (S1), hsa-snoop is privileged (P1),
-        # nvme-exporter adds SYS_ADMIN (C1).
+        # alloy bind-mounts the docker socket (S1), nvme-exporter adds SYS_ADMIN
+        # (C1).  hsa-snoop is no longer privileged (P1) but stays out: it needs
+        # the host PID namespace, which spur-authz also refuses, and in the
+        # container namespace it exports no per-process series.
         skip="${skip:+${skip} }alloy hsa-snoop nvme-exporter"
     fi
     # vllm carries no profile and client is in monitoring-base, so a bare `up`

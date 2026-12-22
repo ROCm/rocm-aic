@@ -41,6 +41,7 @@ permissions:
 
 jobs:
   vllm-patches:
+    if: github.repository == 'ROCm/rocm-aic'
     name: vLLM patches (git apply --check)
     runs-on: ubuntu-24.04
 
@@ -94,6 +95,7 @@ jobs:
           echo "All vLLM patches OK"
 
   llm-emu-patches:
+    if: github.repository == 'ROCm/rocm-aic'
     name: LLM-Emu patches + profile packs
     runs-on: ubuntu-24.04
 
@@ -172,6 +174,7 @@ jobs:
           python3 "${GITHUB_WORKSPACE}/.github/scripts/validate-profile-packs.py"
 
   lmcache-patches:
+    if: github.repository == 'ROCm/rocm-aic'
     name: LMCache PRs + patches
     runs-on: ubuntu-24.04
 
@@ -257,6 +260,7 @@ jobs:
           echo "client requirement list matches LMCache ${{ steps.meta.outputs.ref }}"
 
   nixl-patches:
+    if: github.repository == 'ROCm/rocm-aic'
     name: NIXL patches (git apply --check)
     runs-on: ubuntu-24.04
 
@@ -314,6 +318,7 @@ jobs:
           echo "All NIXL patches OK"
 
   emulate-oracle-check:
+    if: github.repository == 'ROCm/rocm-aic'
     name: LLM-Emu oracle in-process validation
     runs-on: ubuntu-24.04
 
@@ -385,6 +390,7 @@ jobs:
           PYEOF
 
   pytorch-pin:
+    if: github.repository == 'ROCm/rocm-aic'
     name: PyTorch pin (PYTORCH_REF matches PYTORCH_SERIES)
     runs-on: ubuntu-24.04
     steps:

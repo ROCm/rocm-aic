@@ -8,8 +8,9 @@
 # aic-hsa-snoop sidecar image: HSA AQL queue/dispatch snooper + Prometheus
 # exporter (AIS GPU metrics too, with --ais-snoop, which compose does not pass).
 #
-# Runs as a privileged sidecar in the host PID namespace (the compose default):
-# the amdgpu kprobe reports host PIDs and each ring is read through /proc/<pid>.
+# Runs as a sidecar in the host PID namespace (the compose default), as root
+# with only CAP_SYS_PTRACE and no AppArmor profile, not privileged: the amdgpu
+# kprobe reports host PIDs and each ring is read through /proc/<pid>.
 # It joins the lmcache container's PID namespace (container:<stack>-lmcache)
 # only where --pid=host is refused, and since v1.10.1 that costs every
 # per-process series, not just the dispatch counts.  Requires tracefs mounted

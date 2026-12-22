@@ -25,6 +25,8 @@
 name: rocm-aic - Self Hosted - Nightly Cliff Test
 
 on:
+  # zizmor: ignore[dangerous-triggers] the chain starts at the scheduled
+  # Nightly Dist Build, which no pull request can trigger.
   workflow_run:
     workflows: ["rocm-aic - Self Hosted - Accuracy Test"]
     types: [completed]
@@ -36,6 +38,7 @@ permissions:
 jobs:
   cliff:
     if: >
+      github.repository == 'ROCm/rocm-aic' &&
       github.event.workflow_run.event == 'workflow_run' &&
       contains(fromJSON('["success","failure"]'), github.event.workflow_run.conclusion)
     runs-on: [self-hosted, rocm-aic-cicd]

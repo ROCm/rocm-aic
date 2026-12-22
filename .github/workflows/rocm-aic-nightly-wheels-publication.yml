@@ -87,6 +87,8 @@ on:
         default: 'true'
         type: choice
         options: ['true', 'false']
+  # zizmor: ignore[dangerous-triggers] the authorize job runs only for a
+  # commenter with write, maintain or admin permission on the repository.
   issue_comment:
     types: [created]
 
@@ -117,9 +119,11 @@ jobs:
   authorize:
     name: Resolve target and authorize
     if: >
-      github.event_name != 'issue_comment' || (
-        github.event.issue.pull_request != null &&
-        contains(github.event.comment.body, '/run-wheels')
+      github.repository == 'ROCm/rocm-aic' && (
+        github.event_name != 'issue_comment' || (
+          github.event.issue.pull_request != null &&
+          contains(github.event.comment.body, '/run-wheels')
+        )
       )
     runs-on: ubuntu-24.04
     permissions:
@@ -367,6 +371,7 @@ jobs:
     # must have succeeded.  A failed optional group simply does not publish --
     # its live release keeps the previous run's assets.
     if: >
+      github.repository == 'ROCm/rocm-aic' &&
       always() &&
       needs.authorize.outputs.publish == 'true' &&
       needs.build-wheels-cdna.result == 'success'
@@ -451,7 +456,7 @@ jobs:
   report-pr:
     name: Report to PR
     needs: [authorize, build-wheels-cdna]
-    if: always() && needs.authorize.outputs.pr_number != ''
+    if: github.repository == 'ROCm/rocm-aic' && always() && needs.authorize.outputs.pr_number != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
