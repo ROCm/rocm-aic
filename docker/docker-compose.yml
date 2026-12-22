@@ -229,7 +229,45 @@ x-lmcache-command: &lmcache-command
       # uses the dynamic-file adapter (one file per KV chunk, atomic rename on
       # store completion).  On restart, existing files are rediscovered lazily on
       # the first lookup miss — L2 blocks survive lmcache server restarts without
-      # a full scan.  max_capacity_gb caps total NVMe usage.
+      # a full scan.
+      # The adapter counts a file an earlier server left only once a lookup
+      # finds it, so max_capacity_gb alone bounds what one server writes, not
+      # what is on disk.  To make LMCACHE_NIXL_DYNAMIC_MAX_GB the bound on the
+      # directory, what is already there comes off this server's budget.  A
+      # leftover is charged to that budget again when a lookup finds it, so
+      # leftovers can all be reused only while they are at most half of the
+      # cap.  Above that they are deleted, and as a whole: a chunk is reachable
+      # only through the chunks before it in its prompt, which are the older
+      # files, so dropping the oldest would strand the rest.  The temporary
+      # files of stores a crash cut short go too.  Nothing is deleted while
+      # another server holds the directory's lock (kept on fd 9 for this
+      # server's lifetime): that server's files are live.
+      _l2_dir=/data/nvme/lmcache
+      mkdir -p "$$_l2_dir"
+      exec 9> "$$_l2_dir/.lock"
+      _l2_alone=0
+      if flock -n -x 9; then
+        _l2_alone=1
+        find "$$_l2_dir" -type f -name '*.bin.tmp.*' -delete
+      fi
+      _l2_scan() {
+        find "$$_l2_dir" -type f -name '*.bin' -printf '%s\n' \
+          | awk -v cap="${LMCACHE_NIXL_DYNAMIC_MAX_GB:-100}" '{ t += $$1 } END {
+              g = t / 1073741824
+              printf "%d %.2f %.3f %d\n", NR, g, int((cap - g) * 1000) / 1000, (cap + 0 > 0 && g > cap / 2) }'
+      }
+      read -r _l2_n _l2_gb _l2_budget _l2_over <<< "$$(_l2_scan)"
+      if [ "$$_l2_alone" = 1 ] && [ "$$_l2_over" = 1 ]; then
+        echo "lmcache: L2 $$_l2_dir: $$_l2_n file(s), $$_l2_gb GiB, from earlier runs are more than half of the ${LMCACHE_NIXL_DYNAMIC_MAX_GB:-100} GiB cap; deleting them" >&2
+        find "$$_l2_dir" -type f -name '*.bin' -delete
+        read -r _l2_n _l2_gb _l2_budget _l2_over <<< "$$(_l2_scan)"
+      fi
+      flock -s 9 || true
+      echo "lmcache: L2 $$_l2_dir: $$_l2_n file(s), $$_l2_gb GiB, kept from earlier runs; budget $$_l2_budget of ${LMCACHE_NIXL_DYNAMIC_MAX_GB:-100} GiB" >&2
+      if [ "$$_l2_alone" = 0 ] && ! awk -v b="$$_l2_budget" 'BEGIN { exit !(b > 0) }'; then
+        echo "ERROR: $$_l2_dir is at its cap and is not this server's alone (another lmcache server holds its lock, or it cannot be locked); give this stack its own NVME_DATA or raise LMCACHE_NIXL_DYNAMIC_MAX_GB" >&2
+        exit 1
+      fi
       exec lmcache server \
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
@@ -242,7 +280,7 @@ x-lmcache-command: &lmcache-command
         --l2-prefetch-max-in-flight "$$LMCACHE_L2_PREFETCH_MAX_IN_FLIGHT" \
         --worker-reap-timeout-seconds "$$LMCACHE_WORKER_REAP_TIMEOUT" \
         --prometheus-port 9091 \
-        --l2-adapter "{\"type\":\"nixl_store_dynamic\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"${LMCACHE_NIXL_DYNAMIC_DIRECT_IO:-false}\",\"max_capacity_gb\":\"${LMCACHE_NIXL_DYNAMIC_MAX_GB:-100}\"}$$_L2_EVICT}" \
+        --l2-adapter "{\"type\":\"nixl_store_dynamic\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"${LMCACHE_NIXL_DYNAMIC_DIRECT_IO:-false}\",\"max_capacity_gb\":\"$$_l2_budget\"}$$_L2_EVICT}" \
         $$_COORD_FLAGS
     elif [ "$$AIC_NIXL_BACKEND" = "POSIX" ] || [ "$$AIC_L2_BACKEND" = "nixl_posix" ]; then
       # NIXL first-class POSIX plugin (cpu staging buffer, no hipFileBufRegister).

@@ -309,7 +309,7 @@ keeps equal to bake's.
 | `LMCACHE_NIXL_POSIX_SLOT_SIZE` | `16777216` | `docker/docker-compose.yml` | Size of each POSIX pool file, bytes (16 MiB). L2 capacity is pool x this size; a multiple of 4 KiB |
 | `LMCACHE_NIXL_POSIX_POOL` | `32768` | `docker/docker-compose.yml` | Pool slots of the POSIX backend |
 | `LMCACHE_NIXL_POSIX_DIRECT_IO` | `false` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix`. Buffered I/O (the default) lets the host page cache absorb L2 traffic, which flatters L2 read figures on a node with spare RAM; `true` measures the device |
-| `LMCACHE_NIXL_DYNAMIC_MAX_GB` | `100` | `docker/docker-compose.yml` | NVMe capacity cap in GB for `nixl_posix_dynamic` |
+| `LMCACHE_NIXL_DYNAMIC_MAX_GB` | `100` | `docker/docker-compose.yml` | Cap in GiB on the `nixl_posix_dynamic` directory. Files earlier runs left there count against it: at start they are kept if they are at most half the cap, deleted otherwise, and the server may write the remainder |
 | `LMCACHE_NIXL_DYNAMIC_DIRECT_IO` | `false` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix_dynamic`, as `LMCACHE_NIXL_POSIX_DIRECT_IO` is for the static pool |
 | `LMCACHE_L2_EVICTION_WATERMARK` | (unset) | `docker/docker-compose.yml` | Fraction of L2 capacity that triggers eviction, e.g. `0.85`. Unset means no L2 eviction: a full L2 keeps the oldest data and fails every later store. Applies to both NIXL adapters |
 | `LMCACHE_L2_EVICTION_POLICY` | (unset) | `docker/docker-compose.yml` | L2 eviction policy when the watermark is set |

@@ -44,6 +44,12 @@ already using.
 The default NVMe tier is ordinary file I/O through NIXL's POSIX plugin: one
 file per KV chunk under `NVME_DATA`, kept when the stack stops and found again
 when it restarts (`AIC_L2_BACKEND=nixl_posix_dynamic`).
+`LMCACHE_NIXL_DYNAMIC_MAX_GB` (100) caps the directory. What earlier runs left
+counts against the cap: a restart keeps it when it is at most half of the cap
+and deletes it otherwise, and the server may write the rest. So size the cap
+at twice the cache a restart should keep. Give each stack that runs at the
+same time its own `NVME_DATA`; a second server on a directory in use deletes
+nothing and gets only what is left of the cap.
 
 `AIC_L2_BACKEND=nixl` asks NIXL for
 [AMD Infinity Storage (AIS)](https://rocm.blogs.amd.com/ecosystems-and-partners/rocm-10.1-blog/README.html)
