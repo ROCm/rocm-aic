@@ -2540,9 +2540,14 @@ cmd_prometheus_dump() {
     _pick_compress
     local vllm_artifact; vllm_artifact="$(_artifact_path_for "${AIC_VLLM_IMAGE}")"
     local lmcache_artifact; lmcache_artifact="$(_artifact_path_for "${AIC_LMCACHE_IMAGE}")"
+    # The monitoring-base profile starts the client service.  Without its image on
+    # the node, compose builds it, and the BuildKit container that needs is
+    # --privileged, which SPUR's docker-authz denies.
+    local client_artifact; client_artifact="$(_exporter_artifact_path "${AIC_CLIENT_IMAGE}")"
     command -v sbatch >/dev/null 2>&1 || die "sbatch not found; cannot run prometheus-dump job"
     _require_artifact vllm "${vllm_artifact}" "run 'build' first"
     _require_artifact lmcache "${lmcache_artifact}" "run 'build' first"
+    _require_artifact client "${client_artifact}" "run 'bake' first"
 
     local prom_dump_out="${PROM_DUMP_OUT:-${AIC_IMAGE_DIR%/*}/prometheus-dump.md}"
     local prom_dump_wait="${PROM_DUMP_WAIT:-15}"
@@ -2579,6 +2584,7 @@ echo "[prom-dump] allocated gpu: ROCR=\${AIC_ROCR_VISIBLE} HIP=\${AIC_HIP_VISIBL
 source '${AIC_DAY_DIR}/.slurm/image-dist-lib.sh'
 aic_image_fetch prom-dump '${AIC_VLLM_IMAGE}'    '${vllm_artifact}' || exit 1
 aic_image_fetch prom-dump '${AIC_LMCACHE_IMAGE}' '${lmcache_artifact}' || exit 1
+aic_image_fetch prom-dump '${AIC_CLIENT_IMAGE}'  '${client_artifact}' || exit 1
 
 cd '${AIC_DAY_DIR}'
 source '${AIC_DAY_DIR}/monitoring/monitoring-lib.sh'
@@ -2586,6 +2592,7 @@ ensure_compose || { echo "[prom-dump] docker compose unavailable" >&2; exit 1; }
 
 export VLLM_IMAGE_REF='${AIC_VLLM_IMAGE}'
 export LMCACHE_IMAGE_REF='${AIC_LMCACHE_IMAGE}'
+export AIC_CLIENT_IMAGE='${AIC_CLIENT_IMAGE}'
 export ROCM_ARCH='${AIC_ROCM_ARCH}'
 export VLLM_MODEL='${AIC_TINY_MODEL}'
 export HF_HOME='${HF_HOME}'
