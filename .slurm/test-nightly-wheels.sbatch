@@ -130,14 +130,32 @@ fi
 NEED_LMCACHE_SERVER=0
 if [[ -n "${VLLM_MODEL}" && ( "${SKIP_MP_TEST:-0}" != "1" || "${SKIP_TIER_BENCH:-0}" != "1" ) ]]; then
     NEED_LMCACHE_SERVER=1
+    # A caller-set image already on this node is used as is, as AIC_IMAGE is,
+    # and so is the twin of one.  Otherwise the image comes from the artifact
+    # of its own tag; for the twin of a vLLM image fetched above, from the
+    # artifact the same build wrote next to the vLLM one, so that tag and arch
+    # both match.
+    _lset="${AIC_LMCACHE_IMAGE:+1}"
     AIC_LMCACHE_IMAGE="${AIC_LMCACHE_IMAGE:-${AIC_IMAGE/aic-vllm/aic-lmcache}}"
     [[ "${AIC_LMCACHE_IMAGE}" != "${AIC_IMAGE}" ]] \
         || die "cannot derive the lmcache image from ${AIC_IMAGE}; set AIC_LMCACHE_IMAGE"
-    if [[ -z "${_have}" || -z "$(docker images -q "${AIC_LMCACHE_IMAGE}" 2>/dev/null)" ]]; then
-        _lart="$(aic_image_artifact "${AIC_IMAGE_DIR}" 'aic-lmcache-*')" \
-            || die "image ${AIC_LMCACHE_IMAGE} not loaded and no aic-lmcache build artifact under ${AIC_IMAGE_DIR}"
+    _lhave="" _lstem=""
+    if [[ -n "${_lset}" || -n "${_have}" ]]; then
+        _lhave="$(docker images -q "${AIC_LMCACHE_IMAGE}" 2>/dev/null)"
+    else
+        _lstem="$(basename "${_art}")"
+        _lstem="${_lstem%.ref}"
+        _lstem="${_lstem%.tar*}"
+        _lstem="${_lstem/aic-vllm-/aic-lmcache-}"
+    fi
+    if [[ -z "${_lhave}" ]]; then
+        _lstem="${_lstem:-$(aic_image_stem "${AIC_LMCACHE_IMAGE}")-*}"
+        _lart="$(aic_image_artifact "${AIC_IMAGE_DIR}" "${_lstem}")" \
+            || die "image ${AIC_LMCACHE_IMAGE} not loaded and no build artifact ${AIC_IMAGE_DIR}/${_lstem}"
         aic_image_fetch wheel-test "${AIC_LMCACHE_IMAGE}" "${_lart}" \
             || die "could not fetch ${AIC_LMCACHE_IMAGE}"
+        docker image inspect "${AIC_LMCACHE_IMAGE}" >/dev/null 2>&1 \
+            || die "${_lart} did not provide ${AIC_LMCACHE_IMAGE}"
     fi
     log "lmcache img : ${AIC_LMCACHE_IMAGE}"
 fi
