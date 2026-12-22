@@ -929,11 +929,21 @@ services:
       - grafana-data:/var/lib/grafana
 
   # hsa-snoop: HSA AQL queue/dispatch snooper + Prometheus exporter on :9488.
-  # Runs privileged in the host PID namespace: the amdgpu kprobe reports host
-  # PIDs, and hsa-snoop reads each ring through /proc/<pid>.  In any other
-  # namespace those reads fail, and since v1.10.1 a queue whose pid is invisible
-  # is dropped at its first unreadable poll, so nothing per-process survives.
-  # Requires tracefs on the host.
+  # Runs in the host PID namespace: the amdgpu kprobe reports host PIDs, and
+  # hsa-snoop reads each ring through /proc/<pid>.  In any other namespace those
+  # reads fail, and since v1.10.1 a queue whose pid is invisible is dropped at
+  # its first unreadable poll, so nothing per-process survives.  Requires
+  # tracefs on the host.
+  # Not privileged.  It needs root (tracefs and debugfs are root-owned), the
+  # /dev/kfd and /dev/dri nodes below, and SYS_PTRACE to read other processes'
+  # rings (process_vm_readv, /proc/<pid>/mem, the KFD queue scan).  Everything
+  # else is dropped, SYS_ADMIN included: without it only a ring's physical
+  # address is lost, the ring_phys label of hsa_queue_info (0x0).  ROCm 10.2
+  # allocates every ring in VRAM, where it is 0x0 anyway.
+  # apparmor:unconfined is the one profile change: Docker's default AppArmor
+  # profile denies writes under /sys, and hsa-snoop installs its kprobe by
+  # writing /sys/kernel/tracing/kprobe_events.  Without it the container exits
+  # with "failed to install kprobe (Permission denied)".
   # ---------------------------------------------------------------------------
   hsa-snoop:
     profiles: [monitoring, exporters, exporters-safe]
@@ -943,7 +953,13 @@ services:
       aic-network:
         aliases: [aic-hsa-snoop]
     pid: "${AIC_HSA_SNOOP_PID_MODE-host}"
-    privileged: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SYS_PTRACE
+    security_opt:
+      - apparmor:unconfined
+      - no-new-privileges:true
     restart: "no"
     environment:
       - ROCR_VISIBLE_DEVICES=${AIC_ROCR_VISIBLE:-${GPU:-0}}

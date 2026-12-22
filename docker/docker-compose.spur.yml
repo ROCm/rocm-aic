@@ -9,8 +9,9 @@
 #                     container, disk/fs metrics are absent.
 #
 # alloy, hsa-snoop and nvme-exporter are not overridden here: no override can
-# satisfy spur-authz for them, so monitoring-lib.sh leaves them out of the
-# `compose up` instead.  An override could not drop nvme-exporter's /dev:/dev
+# satisfy spur-authz for alloy and nvme-exporter, and hsa-snoop is useless
+# without the host PID namespace that spur-authz refuses, so monitoring-lib.sh
+# leaves them out of the `compose up` instead.  An override could not drop nvme-exporter's /dev:/dev
 # bind anyway, since compose merges volumes by target path.
 #
 # Applied automatically by monitoring-lib.sh when AIC_SPUR_CLUSTER=1.
