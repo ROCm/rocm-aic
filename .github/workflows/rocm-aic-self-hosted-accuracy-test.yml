@@ -32,6 +32,8 @@ name: rocm-aic - Self Hosted - Accuracy Test
 
 on:
   workflow_dispatch:
+  # zizmor: ignore[dangerous-triggers] the chain starts at the scheduled
+  # Nightly Dist Build, which no pull request can trigger.
   workflow_run:
     workflows: ["rocm-aic - Self Hosted - Nightly Smoke Test"]
     types: [completed]

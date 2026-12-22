@@ -87,6 +87,8 @@ on:
         default: 'true'
         type: choice
         options: ['true', 'false']
+  # zizmor: ignore[dangerous-triggers] the authorize job runs only for a
+  # commenter with write, maintain or admin permission on the repository.
   issue_comment:
     types: [created]
 
