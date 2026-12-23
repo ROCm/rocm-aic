@@ -286,71 +286,22 @@ jobs:
               body: `❌ Fast smoke test failed for ${{ needs.authorize.outputs.sha }}. [View logs](https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}).`,
             });
 
-  # Emulate smoke: runs in parallel with smoke-test on a CPU-only SPUR node.
-  # No GPU needed — loads the built image tarball, starts the compose emulate
-  # profile, and asserts: endpoint answers, executor hook active, steps from pack.
-  # Catches emulator breakage before it reaches the nightly gate.
+  # Emulate smoke: the CPU-only emulate wheels built and served on an Azure
+  # runner, in parallel with the SPUR stages; no SPUR node and no GPU.  Asserts:
+  # endpoint answers, executor hook active, steps from the pack.
   emulate-smoke:
-    needs: [authorize, dist-build]
-    runs-on: [self-hosted, rocm-aic-cicd]
-    timeout-minutes: 30
+    needs: authorize
     permissions:
-      pull-requests: write
+      contents: read
+      packages: write   # the wheel build's store jobs (pr<N> namespace)
       statuses: write
-    env:
-      AIC_SPUR_HOST:       ${{ secrets.AIC_SPUR_HOST }}
-      AIC_SHARED_NFS:      ${{ secrets.AIC_SHARED_NFS }}
-      AIC_CI_STORAGE_ROOT: ${{ secrets.AIC_SHARED_NFS }}/rocm-aic
-      AIC_BUILD_EXCLUDE_NODES: ${{ vars.AIC_BUILD_EXCLUDE_NODES }}
-
-    steps:
-      - name: Set commit status to pending
-        if: needs.authorize.outputs.pr_number != ''
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            await github.rest.repos.createCommitStatus({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              sha: '${{ needs.authorize.outputs.sha }}',
-              state: 'pending',
-              target_url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              context: 'hardware-ci / emulate-smoke-fast',
-              description: 'Running CPU-only emulate smoke on SPUR...',
-            });
-
-      - name: Run emulate smoke test on SPUR CPU node
-        run: bash /usr/local/lib/aic-ci/spur-emulate-test.sh "${{ needs.authorize.outputs.sha }}"
-
-      - name: Set commit status on success
-        if: success() && needs.authorize.outputs.pr_number != ''
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            await github.rest.repos.createCommitStatus({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              sha: '${{ needs.authorize.outputs.sha }}',
-              state: 'success',
-              target_url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              context: 'hardware-ci / emulate-smoke-fast',
-              description: 'Emulate smoke passed (CPU-only, no GPU consumed)',
-            });
-
-      - name: Set commit status on failure
-        if: failure() && needs.authorize.outputs.pr_number != ''
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            await github.rest.repos.createCommitStatus({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              sha: '${{ needs.authorize.outputs.sha }}',
-              state: 'failure',
-              target_url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              context: 'hardware-ci / emulate-smoke-fast',
-              description: 'Emulate smoke failed — executor hook or completions broken',
-            });
+    uses: ./.github/workflows/rocm-aic-emulate-wheels-test.yml
+    with:
+      sha: ${{ needs.authorize.outputs.sha }}
+      pr_number: ${{ needs.authorize.outputs.pr_number }}
+      status_context: ${{ needs.authorize.outputs.pr_number != '' && 'hardware-ci / emulate-smoke-fast' || '' }}
+    secrets:
+      AIC_HF_TOKEN: ${{ secrets.AIC_HF_TOKEN }}
 
   tiny-test:
     needs: [authorize, dist-build, smoke-test, emulate-smoke]
