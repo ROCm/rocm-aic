@@ -20,7 +20,7 @@
 #   vllm    — vllm serve, optionally with LMCacheMPConnector
 #               KV_TRANSFER_ARG selects the connector.  Set it to the
 #               LMCacheMPConnector JSON (default via `make up`) to connect to the
-#               lmcache service over ZMQ, or leave it EMPTY for a plain
+#               lmcache service over gRPC, or leave it EMPTY for a plain
 #               VRAM-prefix-cache-only vLLM (the cliff `vram` baseline arm).
 #
 # This one compose file is the single source of truth for every launch path:
@@ -93,6 +93,7 @@
 x-lmcache-env: &lmcache-env
   PYTHONWARNINGS: "ignore::FutureWarning:google.auth.transport.grpc"
   LMCACHE_PORT: "${LMCACHE_PORT:-6555}"
+  LMCACHE_TRANSPORT: "${LMCACHE_TRANSPORT:-grpc}"
   LMCACHE_L1_SIZE_GB: "${LMCACHE_L1_SIZE_GB:-20}"
   GDS_MODE: "${GDS_MODE:-}"
   GDS_SLAB_DATA: "${GDS_SLAB_DATA:-}"
@@ -134,11 +135,12 @@ x-lmcache-env: &lmcache-env
 # default, which other containers cannot reach.
 x-lmcache-command: &lmcache-command
   - |
-    # --transport zmq on every variant below: LMCache v0.5.9 made gRPC the
-    # server's default, and the connector configs in this repo address the
-    # server as tcp://, which selects the ZMQ client.  The two ends have to
-    # match.  Upstream has deprecated ZMQ; moving both ends to grpc:// is the
-    # way off it.
+    # --transport on every variant below is LMCACHE_TRANSPORT: grpc, or zmq,
+    # which LMCache v0.5.9 deprecates and a later release removes.  The vLLM
+    # connector has to match it, and picks its client from the scheme of
+    # lmcache.mp.host: grpc:// for grpc, tcp:// for zmq.  make derives the
+    # scheme from the same variable; a caller that passes its own
+    # KV_TRANSFER_ARG has to keep the two in step.
     # Build coordinator flags once; empty when LMCACHE_COORDINATOR_URL is empty.
     # Out-of-image L2 adapter plugins: LMCache's `plugin` adapter type imports
     # a class from a dotted module path, which has to be on sys.path.  Point
@@ -172,7 +174,7 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport zmq \
+        --transport "$$LMCACHE_TRANSPORT" \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -190,7 +192,7 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport zmq \
+        --transport "$$LMCACHE_TRANSPORT" \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -214,7 +216,7 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport zmq \
+        --transport "$$LMCACHE_TRANSPORT" \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -272,7 +274,7 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport zmq \
+        --transport "$$LMCACHE_TRANSPORT" \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -295,7 +297,7 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport zmq \
+        --transport "$$LMCACHE_TRANSPORT" \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -314,7 +316,7 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport zmq \
+        --transport "$$LMCACHE_TRANSPORT" \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -326,7 +328,7 @@ x-lmcache-command: &lmcache-command
         $$_COORD_FLAGS
     fi
 
-# The ZMQ port vLLM connects to is bound and the HTTP API answers /metrics.
+# The request port vLLM connects to is bound and the HTTP API answers /metrics.
 x-lmcache-healthcheck: &lmcache-healthcheck
   test:
     - CMD
@@ -1018,7 +1020,7 @@ services:
     image: ${LMCACHE_IMAGE_REF:-aic-lmcache:latest}
     container_name: ${AIC_STACK:-aic}-lmcache-emulator
     user: "${AIC_CONTAINER_USER:-0:0}"
-    # On the aic bridge, like `lmcache`: vllm-emulator reaches ZMQ on
+    # On the aic bridge, like `lmcache`: vllm-emulator reaches the server on
     # :${LMCACHE_PORT} as aic-lmcache-emulator, and the aic-lmcache alias lets
     # prometheus scrape :9091/:19090 with the same targets as the GPU stack (run
     # it under its own AIC_STACK, or the alias resolves to both).  Owns the IPC

@@ -41,6 +41,10 @@ command, e.g. `make up AIC_STACK=aic-mine` and later `make down
 AIC_STACK=aic-mine`; `make up` refuses a name another checkout's stack is
 already using.
 
+vLLM sends its requests to the LMCache server over gRPC. `make up
+LMCACHE_TRANSPORT=zmq` moves both ends back to ZMQ, which LMCache v0.5.9
+deprecates and a later release removes.
+
 The default NVMe tier is ordinary file I/O through NIXL's POSIX plugin: one
 file per KV chunk under `NVME_DATA`, kept when the stack stops and found again
 when it restarts (`AIC_L2_BACKEND=nixl_posix_dynamic`).

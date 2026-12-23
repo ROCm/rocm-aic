@@ -382,7 +382,7 @@ outputs, so a pack is safe to share when the traffic is not.
 
 Everything above fakes the *compute*. The `emulate-mp` compose profile keeps
 that and adds the rest of the shipped stack back: a standalone `lmcache server`,
-vLLM talking to it over ZMQ with `LMCacheMPConnector`, KV bytes really moving
+vLLM talking to it over gRPC with `LMCacheMPConnector`, KV bytes really moving
 into L1/L2 and back — on a node with no `/dev/kfd`. The point is to measure
 LMCache/NIXL transfer cost *on top of* the profile-pack compute cost, which is
 what makes the emulated cliff resemble the deployed one.
@@ -398,7 +398,7 @@ By hand:
 source scripts/aic-endpoints.sh   # sets AIC_STACK, this checkout's stack
 KV_CFG='{"kv_connector":"LMCacheMPConnector","kv_role":"kv_both",'
 KV_CFG+='"kv_connector_extra_config":{'
-KV_CFG+='"lmcache.mp.host":"tcp://aic-lmcache-emulator","lmcache.mp.port":6555,'
+KV_CFG+='"lmcache.mp.host":"grpc://aic-lmcache-emulator","lmcache.mp.port":6555,'
 KV_CFG+='"lmcache.mp.use_vmm_api":false,'
 KV_CFG+='"lmcache.mp.mp_transfer_mode":"lmcache_driven"}}'
 VLLM_IMAGE_REF=aic-vllm:latest LMCACHE_IMAGE_REF=aic-lmcache:latest DEVICE_TYPE=cpu \
@@ -500,7 +500,7 @@ Set `AIC_EMULATE_MP_MONITORING=0` to skip the sidecar entirely.
 ### 6.4 What this does and does not model
 
 Real: batch composition, admission, prefix-cache and LMCache hit accounting, the
-number and size of chunks crossing ZMQ/SHM, L1 eviction, L2 writes and reads,
+number and size of chunks crossing gRPC/SHM, L1 eviction, L2 writes and reads,
 and the wall-clock those take.
 
 Not real:

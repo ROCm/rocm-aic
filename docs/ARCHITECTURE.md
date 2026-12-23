@@ -23,7 +23,7 @@ jobs and CI.
 | Container | Role |
 | --- | --- |
 | `aic-lmcache` | LMCache multi-process server: the DRAM L1 and the NVMe/NFS L2 tiers |
-| `aic-vllm-gpu<N>` | vLLM, connected to LMCache over ZMQ |
+| `aic-vllm-gpu<N>` | vLLM, connected to LMCache over gRPC |
 | `aic-vllm-only-gpu<N>` | vLLM with no LMCache, for the cliff baseline arm |
 | `aic-client` | Runs the benchmarks and test clients |
 | `aic-prometheus`, `aic-grafana`, exporters | Monitoring; see [METRICS_TELEMETRY.md](METRICS_TELEMETRY.md) |

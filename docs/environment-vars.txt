@@ -179,7 +179,8 @@ LOG: Host log directory
 TZ: Time zone of every container
 
 [lmcache]
-LMCACHE_PORT: ZMQ listen port of the LMCache MP server
+LMCACHE_PORT: Request port of the LMCache MP server (gRPC, or ZMQ with `LMCACHE_TRANSPORT=zmq`)
+LMCACHE_TRANSPORT: Request transport between vLLM and the LMCache server: `grpc`, or `zmq`, which LMCache deprecates and will remove. make gives the connector the matching URL scheme (`grpc://` or `tcp://`); a hand-written `KV_TRANSFER_ARG` has to match too
 LMCACHE_L1_SIZE_GB: L1 cap in GiB: DRAM in the standard mode, slab size in GDS mode
 AIC_L2_BACKEND: L2 backend: `nixl_posix_dynamic` (NIXL POSIX, one file per KV chunk, kept across restarts), `nixl_posix` (NIXL POSIX on a fixed pool of files), `nixl` (AIS NVMe plus POSIX NFS; does not start on ROCm 10.2, where hipFile takes GPU memory only), `local_disk` (LMCache's own disk backend through a mounted config) or `none`. `nixl_posix` is the SPUR and emulation default
 AIC_NIXL_BACKEND: NIXL plugin of the `nixl` backend: `AIS` (hipFile, P2PDMA) or `POSIX`

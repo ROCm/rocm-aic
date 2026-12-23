@@ -561,7 +561,7 @@ export LMCACHE_L1_SIZE_GB=1
 export AIC_L2_BACKEND=nixl_posix
 export AIC_NIXL_BACKEND=POSIX
 # vLLM shares lmcache's network namespace, so lmcache is on its loopback.
-export KV_TRANSFER_ARG="--kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"tcp://localhost\",\"lmcache.mp.port\":6555,\"lmcache.mp.use_vmm_api\":false}}'"
+export KV_TRANSFER_ARG="--kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"grpc://localhost\",\"lmcache.mp.port\":6555,\"lmcache.mp.use_vmm_api\":false}}'"
 
 POOL_BEFORE="$(_pool_bytes)"
 POOL_ALLOC_BEFORE="$(_pool_alloc_bytes)"

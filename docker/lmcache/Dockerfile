@@ -200,6 +200,11 @@ RUN : "${LMCACHE_GIT_URL:?unset: build through docker/docker-bake.hcl}" \
 # - The uninstalled packages are wheel requirements that neither the MP server
 #   nor the coordinator imports.
 # - DEVICE_TYPE=cpu keeps the import gates off GPU detection.
+# - The grpc-native extra is pygrpc-native, the gRPC server whose HTTP/2 and
+#   framing run in Rust outside the GIL.  `lmcache server` picks it when it is
+#   installed (--grpc-server-mode auto) and falls back to its asyncio server
+#   otherwise, which was 3 to 9% slower than ZMQ on short prompts at high
+#   concurrency; the gate at the end fails the build if it stops importing.
 # - No bytecode is shipped (as before, when a later RUN deleted it), so a
 #   container whose user cannot write to dist-packages compiles on every
 #   start instead of only the first.  The closing find removes what the gates
@@ -215,7 +220,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip3 list --path "${DP}" --format=freeze > /tmp/base-pins.txt && \
     pip3 install --break-system-packages --no-compile \
       -c /tmp/base-pins.txt \
-      /wheels/lmcache-*.whl \
+      "$(echo /wheels/lmcache-*.whl)[grpc-native]" \
       "cupy-rocm-7-0==${CUPY_VERSION}" && \
     rm /tmp/base-pins.txt && \
     pip3 uninstall -y --break-system-packages \
@@ -227,6 +232,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     llvm-readelf -S "${DP}"/cupy/cuda/cub.*.so | grep -c '\.hip_fatbin' > /dev/null && \
     lmcache server --help > /dev/null && \
     python3 -c 'import lmcache.cuda_ops, lmcache.lmcache_fs, lmcache.lmcache_native, lmcache.lmcache_redis; import lmcache.v1.mp_coordinator.app' && \
+    python3 -c 'from lmcache.v1.multiprocess.transport.grpc_impl.server_builder import resolve_grpc_server_mode as m; assert m("auto") == "native", m("auto")' && \
     find "${DP}" -name __pycache__ -type d -exec rm -rf {} +
 
 # ----- 6. hipFile — provided by the ROCm base image (GA since ROCm 7.14) ------
@@ -270,7 +276,7 @@ COPY --from=build_lmcache_wheel /wheels /
 # ----- 10. Runtime image (default target) ------------------------------------
 FROM build AS runtime
 
-# Asserts that the ZMQ port vLLM connects to is bound and that the HTTP API
+# Asserts that the request port vLLM connects to is bound and that the HTTP API
 # answers /metrics with a 200.  Services that run this image with another
 # entrypoint (the coordinator) override the check in compose.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=18 \
