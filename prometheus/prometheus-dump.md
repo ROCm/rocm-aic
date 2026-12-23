@@ -1,6 +1,6 @@
 # AIC Prometheus Metrics Reference
 
-**Generated:** 2026-12-12 09:27 UTC · **Total metrics:** 545 · **SHA:** `1a745cd`
+**Generated:** 2026-12-23 15:15 UTC · **Total metrics:** 546 · **SHA:** `56daf7f`
 
 ## Component Versions
 
@@ -8,33 +8,33 @@
 |-----------|---------|
 | version | `0.1.0` |
 | rocm | `10.2.0` |
-| vllm | `v0.34.0` |
+| vllm | `v0.35.0` |
 | llm-emu | `b71c602` |
-| aiter | `v0.1.29.post1` |
-| flash-attention | `0e60e394` |
-| lmcache | `v0.5.8` |
-| nixl | `v1.5.2` |
+| aiter | `v0.1.32` |
+| flash-attention | `4a948e9c` |
+| lmcache | `v0.5.9` |
+| nixl | `v1.6.0` |
 | hipfile | `rocm-10.2.0` |
 
 ## Running Containers
 
 | Container | Image | Status |
 |-----------|-------|--------|
-| `aic-416503-amdgpu-exporter` | `rocm/device-metrics-exporter:v1.5.2` | Up About a minute |
-| `aic-416503-vllm-gpu0` | `aic-vllm:0.1.0-rocm10.2.0-pytorch2.15-vllm0.34.0-aiter0.1.29.post1-fa0e60e394-lmcache0.5.8-nixl1.5.2` | Up About a minute (healthy) |
-| `aic-416503-lmcache` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.15-vllm0.34.0-aiter0.1.29.post1-fa0e60e394-lmcache0.5.8-nixl1.5.2` | Up About a minute (healthy) |
-| `aic-416503-alloy` | `grafana/alloy:v1.8.3` | Up About a minute |
-| `aic-416503-lmcache-coordinator` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.15-vllm0.34.0-aiter0.1.29.post1-fa0e60e394-lmcache0.5.8-nixl1.5.2` | Up About a minute (healthy) |
-| `aic-416503-prometheus` | `prom/prometheus:v3.14.0` | Up About a minute |
-| `aic-416503-client` | `aic-client:0.1.0` | Up About a minute |
-| `aic-416503-loki` | `grafana/loki:3.5.0` | Up About a minute |
-| `aic-416503-grafana` | `grafana/grafana:13.2.2` | Up About a minute |
+| `aic-462135-amdgpu-exporter` | `rocm/device-metrics-exporter:v1.5.2` | Up About a minute |
+| `aic-462135-vllm-gpu0` | `aic-vllm:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-462135-lmcache` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-462135-alloy` | `grafana/alloy:v1.8.3` | Up About a minute |
+| `aic-462135-lmcache-coordinator` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-462135-loki` | `grafana/loki:3.5.0` | Up About a minute |
+| `aic-462135-client` | `aic-client:0.1.0` | Up About a minute |
+| `aic-462135-prometheus` | `prom/prometheus:v3.14.0` | Up About a minute |
+| `aic-462135-grafana` | `grafana/grafana:13.2.2` | Up About a minute |
 
 ## Metrics Sources
 
 - [vllm](#vllm) — 97 metrics
 - [lmcache](#lmcache) — 24 metrics
-- [nixl](#nixl) — 21 metrics
+- [nixl](#nixl) — 22 metrics
 - [lmcache_coordinator](#lmcache-coordinator) — 9 metrics
 - [amdgpu_exporter](#amdgpu-exporter) — 131 metrics
 - [prometheus](#prometheus) — 263 metrics
@@ -183,6 +183,7 @@
 | `agent_rx_last_bytes` | gauge | Bytes received by the last request |
 | `agent_rx_requests_num_total` | counter | Number of requests received by the agent |
 | `agent_telemetry_events_dropped_total` | counter | Cumulative telemetry events dropped at the producer-side staging queue |
+| `agent_trace_phases_dropped_total` | counter | Cumulative backend trace phases dropped because recording them failed |
 | `agent_tx_bytes_total` | counter | Number of bytes sent by the agent |
 | `agent_tx_last_bytes` | gauge | Bytes sent by the last request |
 | `agent_tx_requests_num_total` | counter | Number of requests sent by the agent |
