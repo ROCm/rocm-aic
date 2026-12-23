@@ -2,162 +2,173 @@
 #
 # SPDX-License-Identifier: MIT
 #
-# Build and smoke-test the CPU-only emulate wheels, with the args of the
-# emulate-wheels bake group's target.
-# No GPU required: docker/wheels-emulate/Dockerfile builds with
-# VLLM_TARGET_DEVICE=empty on python:3.12-bookworm and produces:
+# Build the CPU-only emulate wheels and serve from them, on an Azure scale-set
+# runner, with no GPU and no container engine:
 #
 #   vllm-<ver>+empty-*.whl        (vLLM scheduler + HTTP, no GPU kernels)
 #   llm_emu-<ver>-*.whl           (llm-emu profile-driven emulation plugin,
 #                                  imported as vllm_emulator)
 #
-# After the build, wheels are installed into a fresh venv with CPU torch from
-# pytorch.org and both packages are import-tested.
+# The wheels are the `emulate` project of external-builds/, built by
+# rocm-aic-build-linux-wheels.yml (which reuses a stored build when nothing it
+# depends on changed).  They are then installed into a fresh virtualenv with
+# CPU torch and the emulator is started from them:
+# .github/scripts/workflows/emulate-native-serve-test.sh asserts a completion
+# came back and that the llm-emu hook, not a forward pass, made it.
 #
-# Triggers on PRs that touch the emulate wheel build inputs.  The GHA layer
-# cache keeps warm runs well under 30 minutes.
+# This is also the emulate stage of the fast hardware gate (/run-ci-fast calls
+# it for the pull request's head).  The emulation IMAGE, which needs a container
+# engine to build and run, is checked by rocm-aic-emulate-test.yml.
 name: rocm-aic - Emulate Wheels Test
 
 on:
   schedule:
-    # 04:00 PST = 12:00 UTC (offset from emulate-test to avoid runner contention)
+    # 04:00 PST = 12:00 UTC
     - cron: '0 12 * * *'
   pull_request:
     branches: [main]
     paths:
-      - 'docker/wheels-emulate/Dockerfile'
+      - 'external-builds/**'
+      - 'build_tools/**'
       - 'docker/docker-bake.hcl'
       - 'docker/scripts/aic-bake-env.sh'
       - 'patches/vllm/**'
       - 'patches/llm-emu/**'
+      - 'profiles/**'
+      - '.github/scripts/workflows/emulate-native-serve-test.sh'
+      - '.github/actions/artifact-store-login/**'
+      - '.github/workflows/rocm-aic-build-linux-wheels.yml'
       - '.github/workflows/rocm-aic-emulate-wheels-test.yml'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      sha:
+        description: 'Commit to test'
+        required: true
+        type: string
+      pr_number:
+        description: 'Pull request this runs for'
+        required: false
+        type: string
+        default: ''
+      status_context:
+        description: 'Commit status to report on sha; empty for none'
+        required: false
+        type: string
+        default: ''
+    secrets:
+      AIC_HF_TOKEN:
+        required: false
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
-  emulate-wheels-test:
-    if: github.repository == 'ROCm/rocm-aic'
-    name: Build and import-test the CPU-only emulate wheels
+  pending:
+    name: Report pending
+    if: inputs.status_context != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          STATUS_SHA: ${{ inputs.sha }}
+          STATUS_CONTEXT: ${{ inputs.status_context }}
+        with:
+          script: |
+            await github.rest.repos.createCommitStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              sha: process.env.STATUS_SHA,
+              state: 'pending',
+              target_url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              context: process.env.STATUS_CONTEXT,
+              description: 'Running the CPU-only emulate test on an Azure runner...',
+            });
 
-    env:
-      WHEELS_DIR: /tmp/emulate-wheels
+  wheels:
+    name: Emulate wheels
+    if: github.repository == 'ROCm/rocm-aic'
+    permissions:
+      contents: read
+      packages: write   # the build workflow's store jobs
+    uses: ./.github/workflows/rocm-aic-build-linux-wheels.yml
+    with:
+      group: emulate
+      variant: emulate
+      ref: ${{ inputs.sha || github.sha }}
+      pr_number: ${{ inputs.pr_number || '' }}
 
+  serve:
+    name: Serve from the emulate wheels
+    needs: wheels
+    runs-on: az-linux-scale-rocm-medium-prod
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    # The image the wheels were built in: the interpreter they were built for.
+    container:
+      # Pinned by digest: write_build_manifest.py refuses an image without one.
+      image: ${{ needs.wheels.outputs.build_image }} # zizmor: ignore[unpinned-images]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ inputs.sha || github.sha }}
 
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      # docker-bake.hcl owns the pins; build with what its wheels-emulate target
-      # resolves, and test against the torch series it pins.
-      - name: Resolve the wheels-emulate build args from docker-bake.hcl
-        id: bake-args
-        run: |
-          set -euo pipefail
-          args="$(docker/scripts/aic-bake-env.sh --build-args wheels-emulate | sed 's/^--build-arg=//')"
-          [[ -n "${args}" ]] || { echo "::error::bake resolved no args for wheels-emulate"; exit 1; }
-          printf '%s\n' "${args}"
-          { echo 'list<<EOF'; printf '%s\n' "${args}"; echo 'EOF'; } >> "${GITHUB_OUTPUT}"
-          series="$(docker/scripts/aic-bake-env.sh --get PYTORCH_SERIES)"
-          echo "pytorch_series=${series}" >> "${GITHUB_OUTPUT}"
-
-      - name: Write corp CA cert secret (AMD Zscaler proxy)
-        id: cert
-        run: |
-          if [ -n "${{ secrets.CORP_CA_CERT }}" ]; then
-            echo "${{ secrets.CORP_CA_CERT }}" > /tmp/corp-ca.crt
-            echo "path=/tmp/corp-ca.crt" >> "${GITHUB_OUTPUT}"
-            echo "present=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "present=false" >> "${GITHUB_OUTPUT}"
-          fi
-
-      - name: Build emulate wheels (CPU-only, no ROCm)
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          context: .
-          file: docker/wheels-emulate/Dockerfile
-          target: wheels
-          outputs: type=local,dest=${{ env.WHEELS_DIR }}
-          build-args: ${{ steps.bake-args.outputs.list }}
-          secrets: |
-            ${{ steps.cert.outputs.present == 'true' && format('tls_cert={0}', steps.cert.outputs.path) || '' }}
-          cache-from: type=gha,scope=aic-emulate-wheels
-          cache-to: type=gha,mode=max,scope=aic-emulate-wheels
+          name: ${{ needs.wheels.outputs.artifact_name }}
+          path: emulate-wheels
 
-      - name: List built wheels
-        run: |
-          echo "Wheels in ${WHEELS_DIR}:"
-          ls -lh "${WHEELS_DIR}"/*.whl
+      - name: Torch series the wheels are tested against
+        id: pins
+        run: echo "pytorch_series=$(python3 -c 'import json; print(json.load(open("emulate-wheels/build_manifest.json"))["args"]["PYTORCH_SERIES"])')" >> "${GITHUB_OUTPUT}"
 
-      - name: Smoke-test wheel imports in a fresh venv
+      # $GITHUB_WORKSPACE, not the github.workspace expression: in a job
+      # container the expression is the runner's path, not the container's.
+      - name: Serve from the wheels
         env:
-          PYTORCH_SERIES: ${{ steps.bake-args.outputs.pytorch_series }}
+          PYTORCH_SERIES: ${{ steps.pins.outputs.pytorch_series }}
+          HF_TOKEN: ${{ secrets.AIC_HF_TOKEN }}
         run: |
-          set -euo pipefail
-          python3 -m venv /tmp/emulate-venv
-          source /tmp/emulate-venv/bin/activate
+          AIC_EMULATE_WORK="${GITHUB_WORKSPACE}/emulate-work" \
+            bash .github/scripts/workflows/emulate-native-serve-test.sh "${GITHUB_WORKSPACE}/emulate-wheels"
 
-          echo "Installing CPU torch..."
-          pip install --quiet "torch~=${PYTORCH_SERIES}.0" torchvision \
-            --index-url https://download.pytorch.org/whl/cpu
-
-          # Install vllm wheel first with --no-deps: avoids pip trying to resolve
-          # vllm and vllm_emulator together and hitting a conflict on the +empty
-          # local version suffix in vllm's metadata.
-          echo "Installing vllm wheel (no-deps)..."
-          pip install --quiet --no-deps "${WHEELS_DIR}"/vllm-*.whl
-
-          # --no-deps: upstream llm-emu pins `vllm==0.18.1`, which the installed
-          # 0.29.0+empty does not satisfy, so a resolving install replaces vllm
-          # (and CPU torch) with the PyPI 0.18.1 CUDA build.  The pin is the
-          # wheel's only dependency; docker/vllm/Dockerfile skips it the same way.
-          echo "Installing vllm_emulator wheel (no-deps)..."
-          pip install --quiet --no-deps "${WHEELS_DIR}"/llm_emu-*.whl
-
-          # Install vllm's own pure-Python runtime deps from its wheel METADATA
-          # (vllm 0.29.0 is not on PyPI so we cannot pip install it for deps;
-          # read them from the installed wheel and skip GPU-specific packages).
-          echo "Installing vllm runtime deps from wheel METADATA..."
-          # The heredoc body is indented to match this block scalar; YAML strips
-          # that indentation, so Python still sees it at column 0.  Flush-left
-          # lines would end the `run: |` block and invalidate the whole file.
-          python3 - <<'PYDEPS'
-          import importlib.metadata, subprocess, sys
-          reqs = importlib.metadata.requires('vllm') or []
-          skip = ('torch', 'triton', 'xformers', 'cuda', 'rocm', 'flash', 'aiter', 'extra ==')
-          safe = [r.split(';')[0].strip() for r in reqs
-                  if not any(s in r.lower() for s in skip)]
-          if safe:
-              print('Installing vllm runtime deps:', safe)
-              subprocess.check_call([sys.executable, '-m', 'pip', 'install', '--quiet'] + safe)
-          PYDEPS
-
-          echo "Testing vllm import..."
-          python3 -c "
-          import vllm
-          print('vllm', getattr(vllm, '__version__', '?'), 'OK')
-          "
-
-          echo "Testing vllm_emulator import..."
-          python3 -c "
-          import vllm_emulator
-          from vllm_emulator.hooks.executor_hook import ExecutorEmulatorHook
-          from vllm_emulator.oracle import ProfileGpuCostOracle
-          print('vllm_emulator', getattr(vllm_emulator, '__version__', '?'), 'OK')
-          "
-
-          echo "emulate-wheels-test: ALL IMPORTS OK"
-
-      - name: Upload wheels on failure
+      - name: Upload the server log on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: emulate-wheels-failed
-          path: ${{ env.WHEELS_DIR }}
+          name: emulate-serve-failed
+          path: emulate-work/vllm-emulator.log
           retention-days: 3
+
+  status:
+    name: Report
+    needs: [wheels, serve]
+    if: always() && inputs.status_context != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          RESULT: ${{ needs.serve.result }}
+          STATUS_SHA: ${{ inputs.sha }}
+          STATUS_CONTEXT: ${{ inputs.status_context }}
+        with:
+          script: |
+            const ok = process.env.RESULT === 'success';
+            await github.rest.repos.createCommitStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              sha: process.env.STATUS_SHA,
+              state: ok ? 'success' : 'failure',
+              target_url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              context: process.env.STATUS_CONTEXT,
+              description: ok
+                ? 'Emulate test passed (CPU-only, no GPU consumed)'
+                : 'Emulate test failed — executor hook or completions broken',
+            });
