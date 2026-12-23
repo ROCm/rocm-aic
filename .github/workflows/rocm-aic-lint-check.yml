@@ -77,6 +77,10 @@ jobs:
           persist-credentials: false
       - name: Test build_tools/github_actions
         run: python3 -m unittest discover -v -s build_tools/github_actions/tests -p '*_test.py'
+      # Includes ported_from_test.py, which fails when a Dockerfile compile
+      # stage changed without its external-builds/ port.
+      - name: Test external-builds
+        run: python3 -m unittest discover -v -s external-builds/tests -p '*_test.py'
 
   # docs/ENVIRONMENT.md's variable tables are generated from the files that own
   # the defaults; this fails when a default changed without `make env-docs`, or
