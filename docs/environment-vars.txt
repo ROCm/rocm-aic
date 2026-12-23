@@ -38,6 +38,7 @@ AIC_ROCM_ARCH: Arch list a Slurm build compiles for and a Slurm test expects (`;
 AIC_FAST_ARCH: The single arch of the `-fast` make targets (`dist-build-fast`, `smoke-test-fast`, ...)
 ROCM_BASE_IMAGE: Full ROCm development image the source builds run on
 ROCM_RUNTIME_IMAGE: Image the shipped images start from
+AIC_BUILD_IMAGE: Image the `external-builds/` projects compile in (`ROCM_BASE_IMAGE` plus the build packages), pinned by digest. Published by the `rocm-aic-publish-build-image.yml` workflow; empty until its first run on `main`
 ROCM_APT_REPO_URL: apt repository of the ROCm runtime packages, for a build from published wheels. A source build takes it from `ROCM_BASE_IMAGE`
 ROCM_APT_KEYRING_URL: Signing key of that repository, for a build from published wheels
 

@@ -241,6 +241,17 @@ class AicBakeEnvTest(unittest.TestCase):
         self.assertEqual(_values(AIC_VERSION="")["AIC_VERSION"], version)
         self.assertEqual(_values(AIC_VERSION="9.9.9")["AIC_VERSION"], "9.9.9")
 
+    def test_artifact_build_inputs_are_in_the_map(self) -> None:
+        # artifacts-args is never built; its args are the inputs of the
+        # external-builds/ projects no image target carries.
+        args = _bake_targets("artifacts-args")["artifacts-args"]["args"]
+        self.assertIn("AIC_BUILD_IMAGE", args)
+        values = _values()
+        for name, value in args.items():
+            self.assertEqual(values[name], value, name)
+        pinned = "ghcr.io/rocm/rocm-aic/aic_build_ubuntu26_04@sha256:" + "0" * 64
+        self.assertEqual(_values(AIC_BUILD_IMAGE=pinned)["AIC_BUILD_IMAGE"], pinned)
+
     def test_variables_are_the_hcl_variable_names(self) -> None:
         result = _run("--variables")
         self.assertEqual(result.returncode, 0, result.stderr)

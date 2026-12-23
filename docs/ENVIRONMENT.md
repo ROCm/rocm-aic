@@ -112,6 +112,7 @@ keeps equal to bake's.
 | `AIC_FAST_ARCH` | `gfx950` | `Makefile` | The single arch of the `-fast` make targets (`dist-build-fast`, `smoke-test-fast`, ...) |
 | `ROCM_BASE_IMAGE` | `rocm/dev-ubuntu-26.04:${ROCM_VERSION}-full` | `docker/docker-bake.hcl` | Full ROCm development image the source builds run on |
 | `ROCM_RUNTIME_IMAGE` | `ubuntu:26.04` | `docker/docker-bake.hcl` | Image the shipped images start from |
+| `AIC_BUILD_IMAGE` | (empty) | `docker/docker-bake.hcl` | Image the `external-builds/` projects compile in (`ROCM_BASE_IMAGE` plus the build packages), pinned by digest. Published by the `rocm-aic-publish-build-image.yml` workflow; empty until its first run on `main` |
 | `ROCM_APT_REPO_URL` | `https://stable.repo.amd.com/rocm/core/packages/ubuntu2604` | `docker/docker-bake.hcl` | apt repository of the ROCm runtime packages, for a build from published wheels. A source build takes it from `ROCM_BASE_IMAGE` |
 | `ROCM_APT_KEYRING_URL` | `https://repo.amd.com/rocm/packages/gpg/rocm.gpg` | `docker/docker-bake.hcl` | Signing key of that repository, for a build from published wheels |
 <!-- END generated:rocm -->

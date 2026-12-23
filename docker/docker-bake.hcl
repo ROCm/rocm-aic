@@ -74,6 +74,12 @@ variable "HSA_SNOOP_REF"     { default = "v1.10.1" }
 variable "ROCM_BASE_IMAGE"    { default = "rocm/dev-ubuntu-26.04:${ROCM_VERSION}-full" }
 variable "ROCM_RUNTIME_IMAGE" { default = "ubuntu:26.04" }
 
+# The image the external-builds/ projects compile in (target build-image,
+# published by rocm-aic-publish-build-image.yml), pinned by digest:
+# ghcr.io/rocm/rocm-aic/aic_build_ubuntu26_04@sha256:<digest>.  Bump it after a
+# run of that workflow on main; empty until the first one.
+variable "AIC_BUILD_IMAGE"    { default = "" }
+
 # The apt repository of the ROCm runtime packages (for ROCM_RUNTIME_IMAGE's
 # Ubuntu release) and the key that signs it.  Only base-from-wheels reads
 # them: a source build copies both out of ROCM_BASE_IMAGE.
@@ -554,6 +560,15 @@ target "build-image" {
     ROCM_VERSION    = ROCM_VERSION
   }
   secret = tls_secret()
+}
+
+# Never built.  Carries the inputs of the external-builds/ projects that are no
+# arg of an image target, so docker/scripts/aic-bake-env.sh reports them with
+# everything else.
+target "artifacts-args" {
+  args = {
+    AIC_BUILD_IMAGE = AIC_BUILD_IMAGE
+  }
 }
 
 target "hsa-snoop" {

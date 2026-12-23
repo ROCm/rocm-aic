@@ -44,6 +44,9 @@
 #     BLAS_CACHE_BUST is left out (a cache key, not a pin), VLLM_TARGET_DEVICE is the vllm
 #     target's (emulate overrides it to "empty"), and ROCM_ARCH is bake's
 #     ';'-joined form.  Any other arg two targets disagree on is an error.
+#   - the args of target artifacts-args (never built): the inputs of the
+#     external-builds/ projects that are no image target's arg, such as
+#     AIC_BUILD_IMAGE.  Merged by the same rule.
 #   - IMAGE_TAG: the version tag shared by the stack images, without a name.
 #   - the first tag of each target as a full image ref:
 #       AIC_BASE_IMAGE_REF       base
@@ -123,7 +126,7 @@ IMAGE_TARGETS=(base vllm lmcache hsa-snoop emulate kvbench nvme-exporter rdma-ex
 if [[ "${mode}" == --build-args ]]; then
   targets=("$1")
 else
-  targets=("${IMAGE_TARGETS[@]}")
+  targets=("${IMAGE_TARGETS[@]}" artifacts-args)
 fi
 
 # Keep bake's stderr off the JSON, but show it on failure: it is the only
@@ -170,7 +173,7 @@ IMAGE_REFS = {
 }
 
 values = {}
-for name in IMAGE_REFS.values():
+for name in (*IMAGE_REFS.values(), "artifacts-args"):
     if name not in targets:
         die(f"bake resolved no target {name!r}")
     for key, value in targets[name].get("args", {}).items():

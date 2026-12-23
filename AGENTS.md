@@ -21,12 +21,18 @@ Unit tests:
 
 ```bash
 python3 -m unittest -v tests.test_aic_bake_env tests.test_gen_env_reference tests.test_runtime_defaults
+python3 -m unittest discover -s build_tools/github_actions/tests -p '*_test.py'
 ```
 
 ## Component versions
 
 - **Pins live in `docker/docker-bake.hcl`.** Change a version there, not in a
   Dockerfile. Any `ARG` the bake file supplies has no default in the Dockerfile.
+- **The build image is pinned by digest.** `AIC_BUILD_IMAGE` in the bake file
+  names the image the wheel builds compile in. To change the image, edit
+  `docker/build-image/` (push to `stage/docker/<name>` to publish a trial
+  image); after `main` publishes it, set the pin to the digest the
+  `rocm-aic-publish-build-image.yml` run prints.
 - **The README is generated from the pins.** Its badges and stack table are
   rewritten from the bake file by the `readme-versions` pre-commit hook.
 - **Patches are numbered and minimal.** Prefer sending fixes upstream; keep

@@ -65,6 +65,19 @@ jobs:
       - name: Test aic-bake-env.sh, the VERSION literal and Dockerfile ARG ownership
         run: python3 -m unittest -v tests.test_aic_bake_env
 
+  # The CI scripts under build_tools/ (TheRock layout: tests in a sibling
+  # tests/ directory, named *_test.py).
+  build-tools:
+    if: github.repository == 'ROCm/rocm-aic'
+    name: build_tools unit tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test build_tools/github_actions
+        run: python3 -m unittest discover -v -s build_tools/github_actions/tests -p '*_test.py'
+
   # docs/ENVIRONMENT.md's variable tables are generated from the files that own
   # the defaults; this fails when a default changed without `make env-docs`, or
   # a variable was added to code with no entry in docs/environment-vars.txt.
