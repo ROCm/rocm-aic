@@ -26,7 +26,7 @@
 # ALL arms drive the SAME docker/docker-compose.yml (docker compose v2, installed
 # by ensure_compose if the node lacks it).  The kvd arms run LMCache MP mode: a
 # standalone lmcache server + a vLLM that connects to it with LMCacheMPConnector
-# over ZMQ (identical to `make up`); the vram baseline starts vLLM alone via the
+# over gRPC (identical to `make up`); the vram baseline starts vLLM alone via the
 # compose `cache` profile toggle.  Each arm waits for the endpoint, runs the sweep
 # in a bench container, then `compose down`s the stack.  The two kvd_v2 arms are
 # plotted separately against the shared vram_only baseline so the NVMe-L2 and
@@ -926,7 +926,7 @@ run_arm_vram() {
 #                  LocalDiskBackend (POSIX .pt-per-chunk) via a mounted config.
 #   mode "gds"  -> hipFile GDS NVMe slab as L1 (GDS_MODE=1).
 # Both arms run the SAME compose stack (--profile cache): a standalone lmcache
-# server and a vLLM that reaches it over ZMQ with LMCacheMPConnector -- the
+# server and a vLLM that reaches it over gRPC with LMCacheMPConnector -- the
 # canonical MP topology, identical to `make up`.  The kernel mounts, IPC_LOCK,
 # memlock/nofile ulimits, and NIXL telemetry env all live in the compose file.
 # =============================================================================
@@ -963,9 +963,9 @@ run_arm_kvd() { # $1=mode(nvme|gds) $2=out_csv
   # crash (hipErrorInvalidValue) in any in-flight future from the pre-recovery session.
   # Set high enough that transient write delays (warmup at c=32: up to 600s) don't
   # falsely trigger recovery. Real crashes will still be detected once vLLM stops
-  # responding entirely (the ZMQ channel closes cleanly on process exit).
+  # responding entirely (the request channel closes cleanly on process exit).
   local _hb="${LMCACHE_HEARTBEAT_INTERVAL:-900}"
-  export KV_TRANSFER_ARG="--kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\"${_fp},\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"tcp://aic-lmcache\",\"lmcache.mp.port\":${LMCACHE_PORT},\"lmcache.mp.use_vmm_api\":false,\"lmcache.mp.heartbeat_interval\":${_hb}}}'"
+  export KV_TRANSFER_ARG="--kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\"${_fp},\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"grpc://aic-lmcache\",\"lmcache.mp.port\":${LMCACHE_PORT},\"lmcache.mp.use_vmm_api\":false,\"lmcache.mp.heartbeat_interval\":${_hb}}}'"
   export VLLM_IPC_MODE=service:lmcache # join lmcache IPC ns for cross-container HIP IPC
   export VLLM_PID_MODE=service:lmcache # share lmcache PID ns for cross-container HIP IPC
   export VLLM_NETWORK_MODE="container:${AIC_STACK}-lmcache" # HIP IPC's socket is per network ns

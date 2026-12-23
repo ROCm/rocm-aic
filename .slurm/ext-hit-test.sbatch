@@ -101,7 +101,7 @@ docker run -d --name "${LMCACHE_C}" \
     --entrypoint /bin/bash \
     "${AIC_IMAGE}" \
     -c "exec lmcache server \
-        --transport zmq \
+        --transport grpc \
         --host 0.0.0.0 \
         --port ${LMCACHE_PORT} \
         --l1-size-gb 1 \
@@ -117,7 +117,7 @@ LMCACHE_LOG_PID=$!
 echo "lmcache log streaming -> ${LOGDIR}/lmcache.log"
 
 # Wait for lmcache ready
-# LMCache ZMQ on LMCACHE_PORT, HTTP metrics on 8080 (probed from inside the
+# LMCache gRPC on LMCACHE_PORT, HTTP metrics on 8080 (probed from inside the
 # container, which is how the rest of the repo probes readiness)
 LMCACHE_HTTP_PORT=8080
 echo "Waiting for lmcache HTTP on :${LMCACHE_HTTP_PORT}..."
@@ -131,7 +131,7 @@ done
 
 # --- Start vLLM with DEBUG logging ---
 echo "--- Starting vLLM (VLLM_LOGGING_LEVEL=DEBUG) ---"
-KV_TRANSFER="{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.server_urls\":[\"tcp://localhost:${LMCACHE_PORT}\"],\"lmcache.mp.use_vmm_api\":false}}"
+KV_TRANSFER="{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.server_urls\":[\"grpc://localhost:${LMCACHE_PORT}\"],\"lmcache.mp.use_vmm_api\":false}}"
 
 # In lmcache's namespaces for HIP IPC, as compose's vllm service is; so it is on
 # the aic bridge too, as aic-vllm, and reaches lmcache on localhost.

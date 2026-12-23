@@ -387,7 +387,7 @@ del llm
 fi
 
 # MP mode: lmcache server (pure DRAM L1) + vLLM via LMCacheMPConnector.
-# Tests the real production path — two processes sharing KV over ZMQ.
+# Tests the real production path — two processes sharing KV, with requests over gRPC.
 if [[ "${SKIP_MP_TEST:-0}" != "1" && -n "${VLLM_MODEL:-}" ]]; then
     LMCACHE_PORT=6555
     VLLM_PORT=8100
@@ -402,7 +402,7 @@ if [[ "${SKIP_MP_TEST:-0}" != "1" && -n "${VLLM_MODEL:-}" ]]; then
     # Start lmcache server in the sidecar.
     LMCACHE_PID="$(lmc_server "${LOGS}/lmcache-mp.log" \
         --no-separate-object-groups \
-        --transport zmq \
+        --transport grpc \
         --host 0.0.0.0 \
         --port "${LMCACHE_PORT}" \
         --http-port 8080 \
@@ -416,7 +416,7 @@ if [[ "${SKIP_MP_TEST:-0}" != "1" && -n "${VLLM_MODEL:-}" ]]; then
         note "  the lmcache sidecar did not start a server"
     fi
 
-    # Wait for lmcache: TCP connect to the ZMQ port (same as the compose healthcheck).
+    # Wait for lmcache: TCP connect to the request port (same as the compose healthcheck).
     _lmc_ready=0
     for _i in $(seq 1 30); do
         if python3 -c "import socket; s=socket.create_connection(('127.0.0.1',${LMCACHE_PORT}),2); s.close()" 2>/dev/null; then
@@ -433,7 +433,7 @@ if [[ "${SKIP_MP_TEST:-0}" != "1" && -n "${VLLM_MODEL:-}" ]]; then
         note "  lmcache server healthy"
 
         # Start vLLM server with LMCacheMPConnector.
-        KV_CFG='{"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"tcp://localhost","lmcache.mp.port":'"${LMCACHE_PORT}"',"lmcache.mp.use_vmm_api":false,"lmcache.mp.heartbeat_interval":60}}'
+        KV_CFG='{"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"grpc://localhost","lmcache.mp.port":'"${LMCACHE_PORT}"',"lmcache.mp.use_vmm_api":false,"lmcache.mp.heartbeat_interval":60}}'
         VLLM_LOGGING_LEVEL=WARNING python3 -m vllm.entrypoints.openai.api_server \
             --model "${model}" \
             --attention-backend "${ATTN_BACKEND}" \
@@ -873,7 +873,7 @@ for isl in ISL_TIERS:
           f"avg={sum(ts)/len(ts):.3f}s  n={len(ts)}", flush=True)
 PYEOF
 
-    # Helper: wait for lmcache ZMQ port (mirrors the compose healthcheck).
+    # Helper: wait for the lmcache request port (mirrors the compose healthcheck).
     wait_lmc() {
         for _j in $(seq 1 40); do
             python3 -c "import socket; s=socket.create_connection(('127.0.0.1',${T_LMC_PORT}),2); s.close()" 2>/dev/null \
@@ -899,7 +899,7 @@ PYEOF
         # LMCACHE_CONFIG_FILE is for the vLLM connector client side, not the server.
         lmc_server "${LOGS}/lmcache-tier.log" \
             --no-separate-object-groups \
-            --transport zmq \
+            --transport grpc \
             --host 0.0.0.0 --port "${T_LMC_PORT}" --http-port 8082 --prometheus-port 9093 \
             --l1-size-gb 128 --eviction-policy LRU --max-gpu-workers 1 \
             --worker-reap-timeout-seconds 30 \
@@ -907,7 +907,7 @@ PYEOF
     }
 
     # Start vLLM with MP connector.
-    T_KV_CFG='{"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"tcp://localhost","lmcache.mp.port":'"${T_LMC_PORT}"',"lmcache.mp.use_vmm_api":false,"lmcache.mp.heartbeat_interval":60}}'
+    T_KV_CFG='{"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"grpc://localhost","lmcache.mp.port":'"${T_LMC_PORT}"',"lmcache.mp.use_vmm_api":false,"lmcache.mp.heartbeat_interval":60}}'
     start_vllm_t() {
         # VLLM_SERVER_DEV_MODE=1 enables POST /reset_prefix_cache so we can clear
         # the VRAM prefix cache between phases without restarting the process.

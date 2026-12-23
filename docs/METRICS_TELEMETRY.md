@@ -38,7 +38,7 @@ docker exec "${AIC_STACK:-aic}-client" curl -s http://aic-lmcache:8000/v1/models
 | vLLM OpenAI API + `/metrics` | **8000** | HTTP | 8001 = vram-only baseline arm |
 | LMCache HTTP API + `/metrics` | **8080** | HTTP | OTel Prometheus fallback; `lmcache_mp_*` metrics |
 | NIXL telemetry `/metrics` | **19090** | HTTP | Native NIXL exporter; `agent_*` metrics |
-| LMCache ZMQ connector | **6555** | TCP | `LMCacheMPConnector` vLLM↔lmcache channel; loopback of the shared namespace, never published |
+| LMCache gRPC connector | **6555** | TCP | `LMCacheMPConnector` vLLM↔lmcache channel; loopback of the shared namespace, never published |
 | LMCache coordinator REST API | **9300** | HTTP | `/instances`, `/directory/stats`, `/quota`; bridge only |
 | LMCache coordinator `/metrics` | **9301** | HTTP | Prometheus exporter sidecar in coordinator container |
 | Prometheus | **9090** | HTTP | TSDB written to `AIC_METRICS_DIR`; bridge only |
@@ -58,7 +58,7 @@ Each lmcache+vLLM pair requires a unique set of ports. With GPU index N
 | --- | --- | --- | --- |
 | vLLM OpenAI API | 8000 | 8001 | `8000 + N` |
 | lmcache HTTP API | 8080 | 8081 | `8080 + N` |
-| lmcache ZMQ | 6555 | 6556 | `6555 + N` |
+| lmcache gRPC | 6555 | 6556 | `6555 + N` |
 | NIXL telemetry | 19090 | 19091 | `19090 + N` |
 
 The coordinator, Prometheus, Grafana, and all exporters are **shared

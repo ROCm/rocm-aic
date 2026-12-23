@@ -293,7 +293,12 @@ LMCACHE_LAZY_OFFLOAD_MAX_DEFERRAL ?= 30.0
 # the drain runs: raise them if the offload ledger reports dropped_evicted.
 LMCACHE_LAZY_OFFLOAD_HORIZON_STEPS ?= 2.5
 LMCACHE_LAZY_OFFLOAD_MAX_DRAIN_PER_STEP ?= 64
-_MP_CONNECTOR_JSON := {"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"tcp://localhost","lmcache.mp.port":$(LMCACHE_PORT),"lmcache.mp.use_vmm_api":$(LMCACHE_USE_VMM_API),"lmcache.mp.lazy_offload":$(LMCACHE_LAZY_OFFLOAD),"lmcache.mp.lazy_offload_policy":"EVICTION_AWARE","lmcache.mp.lazy_offload_max_deferral_seconds":$(LMCACHE_LAZY_OFFLOAD_MAX_DEFERRAL),"lmcache.mp.lazy_offload_horizon_steps":$(LMCACHE_LAZY_OFFLOAD_HORIZON_STEPS),"lmcache.mp.lazy_offload_max_drain_per_step":$(LMCACHE_LAZY_OFFLOAD_MAX_DRAIN_PER_STEP),"lmcache.mp.save_decode_cache":true}}
+# The connector picks its client from the URL scheme, and it has to be the
+# transport the server was started with: LMCACHE_TRANSPORT, compose's default
+# when unset.  grpc:// for grpc, tcp:// for the deprecated zmq.
+_MP_TRANSPORT := $(or $(LMCACHE_TRANSPORT),$(shell "$(REPO_ROOT)/docker/scripts/aic-compose-default.sh" LMCACHE_TRANSPORT 2>/dev/null))
+_MP_SCHEME    := $(if $(filter zmq,$(_MP_TRANSPORT)),tcp,grpc)
+_MP_CONNECTOR_JSON := {"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"$(_MP_SCHEME)://localhost","lmcache.mp.port":$(LMCACHE_PORT),"lmcache.mp.use_vmm_api":$(LMCACHE_USE_VMM_API),"lmcache.mp.lazy_offload":$(LMCACHE_LAZY_OFFLOAD),"lmcache.mp.lazy_offload_policy":"EVICTION_AWARE","lmcache.mp.lazy_offload_max_deferral_seconds":$(LMCACHE_LAZY_OFFLOAD_MAX_DEFERRAL),"lmcache.mp.lazy_offload_horizon_steps":$(LMCACHE_LAZY_OFFLOAD_HORIZON_STEPS),"lmcache.mp.lazy_offload_max_drain_per_step":$(LMCACHE_LAZY_OFFLOAD_MAX_DRAIN_PER_STEP),"lmcache.mp.save_decode_cache":true}}
 KV_TRANSFER_ARG    ?= --kv-transfer-config '$(_MP_CONNECTOR_JSON)'
 export KV_TRANSFER_ARG
 
@@ -589,6 +594,7 @@ list-vars:
 	@printf '  $(_AIC_G)%-38s$(_AIC_R) %s\n' \
 	    'LMCACHE_REF' '$(LMCACHE_REF)' \
 	    'LMCACHE_PORT' '$(LMCACHE_PORT)' \
+	    'LMCACHE_TRANSPORT' '$(call _or_compose_default,LMCACHE_TRANSPORT)' \
 	    'LMCACHE_L1_SIZE_GB' '$(call _or_compose_default,LMCACHE_L1_SIZE_GB) GiB' \
 	    'LMCACHE_MAX_GPU_WORKERS' '$(call _or_compose_default,LMCACHE_MAX_GPU_WORKERS)' \
 	    'LMCACHE_NVME_POOL' '$(call _or_compose_default,LMCACHE_NVME_POOL)' \

@@ -8241,7 +8241,7 @@
     {
       "type": "timeseries",
       "title": "LMCache Lookup Duration p50/p95/p99",
-      "description": "End-to-end LMCache lookup latency as seen by vLLM including ZMQ IPC overhead. High p99 indicates MQ congestion.",
+      "description": "End-to-end LMCache lookup latency as seen by vLLM including the request transport (gRPC, or ZMQ). High p99 indicates a congested server.",
       "id": 9955,
       "gridPos": {
         "x": 0,

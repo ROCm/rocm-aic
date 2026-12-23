@@ -2382,7 +2382,7 @@ export AIC_L2_BACKEND=none
 export VLLM_IPC_MODE=service:lmcache
 export VLLM_PID_MODE=service:lmcache
 # vLLM shares lmcache's network namespace, so lmcache is on its loopback.
-export KV_TRANSFER_ARG="--kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"tcp://localhost\",\"lmcache.mp.port\":\${LMCACHE_PORT:-6555},\"lmcache.mp.use_vmm_api\":false}}'"
+export KV_TRANSFER_ARG="--kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"grpc://localhost\",\"lmcache.mp.port\":\${LMCACHE_PORT:-6555},\"lmcache.mp.use_vmm_api\":false}}'"
 mkdir -p "\${HF_HOME}" /tmp/aic-tiny-nvme /tmp/aic-tiny-nfs
 aic_container_identity "\${HF_HOME}" || exit 1
 
@@ -2615,7 +2615,7 @@ export LMCACHE_NIXL_POSIX_POOL=128
 export LMCACHE_MAX_GPU_WORKERS=1
 export VLLM_IPC_MODE=service:lmcache
 export VLLM_PID_MODE=service:lmcache
-export KV_TRANSFER_ARG="--kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"tcp://localhost\",\"lmcache.mp.port\":\${LMCACHE_PORT:-6555},\"lmcache.mp.use_vmm_api\":false}}'"
+export KV_TRANSFER_ARG="--kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"grpc://localhost\",\"lmcache.mp.port\":\${LMCACHE_PORT:-6555},\"lmcache.mp.use_vmm_api\":false}}'"
 # hsa-snoop: use container PID namespace (SPUR authz blocks --pid=host).
 export AIC_HSA_SNOOP_PID_MODE="container:\${AIC_STACK}-lmcache"
 # Monitoring metrics dir for Prometheus TSDB.
@@ -2941,7 +2941,7 @@ REMOTE
 # --- emulate-mp-test: emulation WITH the full LMCache MP recipe, no GPU -------
 # emulate-test proves the forward pass is faked.  This proves the rest of the
 # shipped stack still runs around it: a standalone lmcache server, vLLM talking
-# to it over ZMQ with LMCacheMPConnector, KV bytes actually moving into L1/L2
+# to it over gRPC with LMCacheMPConnector, KV bytes actually moving into L1/L2
 # and back out again -- all on a node with no /dev/kfd.
 #
 # The thing that cannot exist on such a node is the VRAM the connector
@@ -3050,7 +3050,7 @@ fi
 # tensor.device.type and host-memory KV falls to engine_driven, which moves the
 # copy into the vLLM worker.  lmcache_driven keeps the shipped topology (the
 # SERVER pulls from the registered buffers, here POSIX SHM instead of HIP IPC).
-export EMU_KV_TRANSFER_ARG="--kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"tcp://aic-lmcache-emulator\",\"lmcache.mp.port\":\${LMCACHE_PORT},\"lmcache.mp.use_vmm_api\":false,\"lmcache.mp.mp_transfer_mode\":\"lmcache_driven\"}}'"
+export EMU_KV_TRANSFER_ARG="--kv-transfer-config '{\"kv_connector\":\"LMCacheMPConnector\",\"kv_role\":\"kv_both\",\"kv_connector_extra_config\":{\"lmcache.mp.host\":\"grpc://aic-lmcache-emulator\",\"lmcache.mp.port\":\${LMCACHE_PORT},\"lmcache.mp.use_vmm_api\":false,\"lmcache.mp.mp_transfer_mode\":\"lmcache_driven\"}}'"
 export VLLM_EXTRA_ARGS="--enable-prefix-caching"
 # One /dev/shm for both: the server opens the KV SHM segments by name.
 export EMU_IPC_MODE="container:\${AIC_STACK}-lmcache-emulator"
