@@ -1,0 +1,34 @@
+# Copyright (c) Advanced Micro Devices, Inc. All rights reserved.
+#
+# SPDX-License-Identifier: MIT
+name: Log in to the artifact store
+description: >
+  Install oras and log it in to ghcr.io, for
+  build_tools/github_actions/artifact_store.py to read (and, with a token that
+  has packages write, store) external-builds results.
+inputs:
+  token:
+    description: Token with packages read (and write, to store) permission
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install oras and log in
+      shell: bash
+      env:
+        AIC_ORAS_TOKEN: ${{ inputs.token }}
+        AIC_ORAS_VERSION: 1.2.0
+        AIC_ORAS_SHA256: 5b3f1cbb86d869eee68120b9b45b9be983f3738442f87ee5f06b00edd0bab336
+      run: |
+        set -euo pipefail
+        mkdir -p "${RUNNER_TEMP}/oras"
+        archive="${RUNNER_TEMP}/oras/oras.tar.gz"
+        curl -fsSL --retry 3 -o "${archive}" \
+          "https://github.com/oras-project/oras/releases/download/v${AIC_ORAS_VERSION}/oras_${AIC_ORAS_VERSION}_linux_amd64.tar.gz"
+        echo "${AIC_ORAS_SHA256}  ${archive}" | sha256sum -c -
+        tar -xzf "${archive}" -C "${RUNNER_TEMP}/oras" oras
+        # Onto the default PATH rather than through GITHUB_PATH.  Both the Azure
+        # pods and GitHub-hosted runners have passwordless sudo.
+        sudo install -m 0755 "${RUNNER_TEMP}/oras/oras" /usr/local/bin/oras
+        printf '%s' "${AIC_ORAS_TOKEN}" \
+          | oras login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
