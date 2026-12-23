@@ -21,33 +21,26 @@
 #
 # Where this runs, and why
 # ------------------------
-# On the self-hosted SPUR runner, NOT on a GitHub-hosted one.  The wheels come
-# out of the same PyTorch + torchvision + vLLM + AITER source builds the images
-# do, and those do not fit in a GitHub-hosted runner's hard 6h job limit: every
-# scheduled run from 2026-10-16 to 2026-10-27 was killed at 6h inside the
-# PyTorch compile, having published nothing.  The GHA layer cache that was meant
-# to amortise it is capped at 10 GB per repo, far under this stack's layer set,
-# so it never warmed -- and a cache that only exports from a job that completes
-# could not have warmed from runs that never completed anyway.
+# On the Azure scale-set runners (az-linux-scale-rocm-medium-prod), through
+# rocm-aic-build-linux-wheels.yml: the external-builds/ scripts run in the
+# digest-pinned build image, one job per project group, the way ROCm/TheRock
+# builds its PyTorch wheels.  No SPUR node and no GPU reservation.  A project
+# whose inputs did not change since a stored build is fetched from the store
+# (ghcr.io/rocm/rocm-aic/aic-artifacts) instead of rebuilt.
 #
-# The SPUR path builds the whole stack in 30m-2h and shares its on-NFS layer
-# cache with the nightly dist-build, so a wheels run after one is cheap.
+# GitHub-hosted runners do not work: the PyTorch build alone exceeds their 6h
+# job limit (every scheduled run from 2026-10-16 to 2026-10-27 was killed at
+# 6h inside the PyTorch compile).
 #
 # What gets built
 # ---------------
-# `make dist-wheels` -> .slurm/run-build-distribute.sh wheels -> the bake
-# `wheels` group (docker/docker-bake.hcl), which exports three scratch stages:
-#
-#   wheels-nixl     docker/base/Dockerfile     nixl_rocm
-#   wheels-lmcache  docker/lmcache/Dockerfile  lmcache
-#   wheels-vllm     docker/vllm/Dockerfile     vllm, amd_aiter, flash_attn
-#
-# NIXL is built ONCE, in aic-base, and inherited by both aic-vllm and
-# aic-lmcache -- so there is a single common nixl_rocm wheel for the whole stack
-# rather than one per image.  flash_attn is built for the gfx9* archs only, so
-# the cdna group has it (compiled without gfx1250) and rdna does not.  The set
-# is checked by check-wheels.sh twice: on the build node, and again here before
-# upload.
+# The `rocm` variant of external-builds/aic_projects.py: triton, torch +
+# torchvision, UCX + NIXL, the patched HIP library, then vLLM (with AITER,
+# FlashAttention and llm-emu) and LMCache.  The wheels are published; the
+# tarballs (UCX, NIXL, HIP, vLLM extras) are not yet.  flash_attn is built for
+# the gfx9* archs only, so the cdna group has it (compiled without gfx1250) and
+# rdna does not.  The set is checked by the build workflow and again here by
+# check-wheels.sh before upload.
 #
 # Publishing
 # ----------
@@ -87,6 +80,12 @@ on:
         default: 'true'
         type: choice
         options: ['true', 'false']
+      artifact_reuse:
+        description: 'Reuse stored builds whose inputs did not change (off = build everything)'
+        required: false
+        default: 'reuse'
+        type: choice
+        options: ['reuse', 'off']
   # zizmor: ignore[dangerous-triggers] the authorize job runs only for a
   # commenter with write, maintain or admin permission on the repository.
   issue_comment:
@@ -95,18 +94,16 @@ on:
 permissions:
   contents: read
 
-# One wheels run at a time: the groups drive the same SPUR layer cache and the
-# same single self-hosted runner.  Not cancel-in-progress -- a half-way killed
-# build leaves a partial wheel dir on shared NFS.
+# One wheels run at a time per PR (or for main): a second run would rebuild
+# what the first is about to store.
 concurrency:
   group: nightly-wheels-${{ github.event.issue.number || 'main' }}
   cancel-in-progress: false
 
 env:
-  # Arch lists are comma-separated: they are passed through ssh, which joins its
-  # argv into a remote command string where a ';' would terminate it.  Bake's
-  # rocm_arch_list() re-joins with ';' for the Dockerfiles, and check-wheels.sh
-  # splits on either, so nothing downstream sees the comma form.
+  # The arch lists of the publish step; the build jobs below repeat them as
+  # literals (a reusable-workflow call cannot read `env`).  check-wheels.sh
+  # splits on ',' or ';'.
   CDNA_ARCH: 'gfx90a,gfx942,gfx950,gfx1250'
   RDNA_ARCH: 'gfx1151,gfx1201'
   RELEASE_TAG_CDNA: nightly
@@ -232,132 +229,44 @@ jobs:
           fi
 
   # ---------------------------------------------------------------------------
-  # Build on SPUR.  One job per group rather than a matrix so each can carry its
-  # own job-level `if:` -- the matrix context is not available in jobs.<id>.if.
-  # They chain so the groups never contend for the one self-hosted runner, and
-  # so each group's aic-base warms the next one's cache.
+  # Build on the Azure runners.  One job per group rather than a matrix so each
+  # can carry its own job-level `if:`.  The groups run in parallel: each job of
+  # the build workflow is its own pod.  The wheels-<group> artifact is what the
+  # publish job downloads.
   # ---------------------------------------------------------------------------
   build-wheels-cdna:
     name: Build wheels (cdna)
     needs: authorize
     if: needs.authorize.outputs.should_build == 'true'
-    runs-on: [self-hosted, rocm-aic-cicd]
-    # The SPUR stack builds in 30m-2h warm; this covers a cold layer cache plus
-    # Slurm queue time.
-    timeout-minutes: 300
     permissions:
       contents: read
-      statuses: write   # commit status on the PR head
-    env:
-      AIC_SPUR_HOST: ${{ secrets.AIC_SPUR_HOST }}
-      AIC_SHARED_NFS: ${{ secrets.AIC_SHARED_NFS }}
-      AIC_CI_STORAGE_ROOT: ${{ secrets.AIC_SHARED_NFS }}/rocm-aic
-      AIC_BUILD_EXCLUDE_NODES: ${{ vars.AIC_BUILD_EXCLUDE_NODES }}
-      AIC_WHEEL_OUT: ${{ github.workspace }}/wheels-cdna
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ needs.authorize.outputs.sha }}
-          fetch-depth: 1
-
-      - name: Set commit status to pending
-        if: needs.authorize.outputs.pr_number != ''
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            await github.rest.repos.createCommitStatus({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              sha: '${{ needs.authorize.outputs.sha }}',
-              state: 'pending',
-              target_url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              context: 'hardware-ci / wheels-cdna',
-              description: 'Building CDNA wheels on the SPUR head node...',
-            });
-
-      - name: Build wheels on the SPUR head node
-        run: |
-          bash /usr/local/lib/aic-ci/spur-wheels-build.sh \
-            "${{ needs.authorize.outputs.sha }}" "${CDNA_ARCH}" cdna
-
-      - name: Check the wheel set
-        run: bash .github/scripts/workflows/check-wheels.sh "${AIC_WHEEL_OUT}" "${CDNA_ARCH}"
-
-      - name: Upload wheel artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wheels-cdna
-          path: ${{ env.AIC_WHEEL_OUT }}/
-          retention-days: 7
-
-      - name: Set commit status on success
-        if: success() && needs.authorize.outputs.pr_number != ''
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            await github.rest.repos.createCommitStatus({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              sha: '${{ needs.authorize.outputs.sha }}',
-              state: 'success',
-              target_url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              context: 'hardware-ci / wheels-cdna',
-              description: 'CDNA wheels built — see run artifacts',
-            });
-
-      - name: Set commit status on failure
-        if: failure() && needs.authorize.outputs.pr_number != ''
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            await github.rest.repos.createCommitStatus({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              sha: '${{ needs.authorize.outputs.sha }}',
-              state: 'failure',
-              target_url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
-              context: 'hardware-ci / wheels-cdna',
-              description: 'CDNA wheel build failed — check the run logs',
-            });
+      packages: write   # the build workflow's store jobs
+    uses: ./.github/workflows/rocm-aic-build-linux-wheels.yml
+    with:
+      group: cdna
+      variant: rocm
+      rocm_arch: 'gfx90a;gfx942;gfx950;gfx1250'
+      ref: ${{ needs.authorize.outputs.sha }}
+      pr_number: ${{ needs.authorize.outputs.pr_number }}
+      artifact_reuse: ${{ inputs.artifact_reuse || 'reuse' }}
 
   build-wheels-rdna:
     name: Build wheels (rdna)
-    needs: [authorize, build-wheels-cdna]
+    needs: authorize
     if: >
       needs.authorize.outputs.should_build == 'true' &&
       needs.authorize.outputs.build_rdna == 'true'
-    runs-on: [self-hosted, rocm-aic-cicd]
-    timeout-minutes: 300
-    env:
-      AIC_SPUR_HOST: ${{ secrets.AIC_SPUR_HOST }}
-      AIC_SHARED_NFS: ${{ secrets.AIC_SHARED_NFS }}
-      AIC_CI_STORAGE_ROOT: ${{ secrets.AIC_SHARED_NFS }}/rocm-aic
-      AIC_BUILD_EXCLUDE_NODES: ${{ vars.AIC_BUILD_EXCLUDE_NODES }}
-      AIC_WHEEL_OUT: ${{ github.workspace }}/wheels-rdna
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ needs.authorize.outputs.sha }}
-          fetch-depth: 1
-
-      - name: Build wheels on the SPUR head node
-        run: |
-          bash /usr/local/lib/aic-ci/spur-wheels-build.sh \
-            "${{ needs.authorize.outputs.sha }}" "${RDNA_ARCH}" rdna
-
-      # check-wheels.sh drops flash_attn from the expected set for a non-gfx9
-      # arch list by itself, matching docker/vllm/Dockerfile.
-      - name: Check the wheel set
-        run: bash .github/scripts/workflows/check-wheels.sh "${AIC_WHEEL_OUT}" "${RDNA_ARCH}"
-
-      - name: Upload wheel artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: wheels-rdna
-          path: ${{ env.AIC_WHEEL_OUT }}/
-          retention-days: 7
+    permissions:
+      contents: read
+      packages: write   # the build workflow's store jobs
+    uses: ./.github/workflows/rocm-aic-build-linux-wheels.yml
+    with:
+      group: rdna
+      variant: rocm
+      rocm_arch: 'gfx1151;gfx1201'
+      ref: ${{ needs.authorize.outputs.sha }}
+      pr_number: ${{ needs.authorize.outputs.pr_number }}
+      artifact_reuse: ${{ inputs.artifact_reuse || 'reuse' }}
 
   # ---------------------------------------------------------------------------
   # Publish each group to its own rolling release.  Schedule/dispatch only: a
@@ -453,6 +362,33 @@ jobs:
   # ---------------------------------------------------------------------------
   # Report back on the PR that asked for a `/run-wheels` test run.
   # ---------------------------------------------------------------------------
+  pr-status-pending:
+    name: Mark the PR status pending
+    needs: authorize
+    if: >
+      github.repository == 'ROCm/rocm-aic' &&
+      needs.authorize.outputs.should_build == 'true' &&
+      needs.authorize.outputs.pr_number != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write   # commit status on the PR head
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          HEAD_SHA: ${{ needs.authorize.outputs.sha }}
+        with:
+          script: |
+            await github.rest.repos.createCommitStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              sha: process.env.HEAD_SHA,
+              state: 'pending',
+              target_url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              context: 'hardware-ci / wheels-cdna',
+              description: 'Building CDNA wheels on the Azure runners...',
+            });
+
   report-pr:
     name: Report to PR
     needs: [authorize, build-wheels-cdna]
@@ -461,8 +397,30 @@ jobs:
     timeout-minutes: 10
     permissions:
       pull-requests: write   # comment on the triggering PR
+      statuses: write        # commit status on the PR head
     steps:
-      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      - name: Set the commit status
+        if: needs.authorize.outputs.should_build == 'true'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          CDNA_RESULT: ${{ needs.build-wheels-cdna.result }}
+          HEAD_SHA: ${{ needs.authorize.outputs.sha }}
+        with:
+          script: |
+            const ok = process.env.CDNA_RESULT === 'success';
+            await github.rest.repos.createCommitStatus({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              sha: process.env.HEAD_SHA,
+              state: ok ? 'success' : 'failure',
+              target_url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              context: 'hardware-ci / wheels-cdna',
+              description: ok ? 'CDNA wheels built — see run artifacts'
+                              : 'CDNA wheel build failed — check the run logs',
+            });
+
+      - name: Comment on the PR
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           CDNA_RESULT: ${{ needs.build-wheels-cdna.result }}
           HEAD_SHA: ${{ needs.authorize.outputs.sha }}
