@@ -114,8 +114,7 @@ Locally:
 make wheels ROCM_ARCH='gfx942;gfx950' WHEELS_DIR=./wheels-out
 ```
 
-On a Slurm cluster (what CI does — the PyTorch and vLLM source builds behind
-these wheels do not fit in a GitHub-hosted runner's 6h job limit):
+On a Slurm cluster (the release workflow's path):
 
 ```bash
 make dist-wheels AIC_ROCM_ARCH='gfx942;gfx950'
@@ -125,10 +124,22 @@ Either way the result is a flat directory of `.whl` files, checked by
 `.github/scripts/workflows/check-wheels.sh` — the one definition of the
 published wheel set, run on the build node and again before upload.
 
+### What CI does
+
+CI does not build the wheels from the Dockerfiles. The nightly publication,
+`/run-wheels` and the emulate gates run the same build as the Python scripts in
+[`external-builds/`](../external-builds/README.md), the way ROCm/TheRock
+builds its PyTorch wheels: `rocm-aic-build-linux-wheels.yml` runs one job per
+project group on the `az-linux-scale-rocm-medium-prod` runners, inside the
+digest-pinned build image (`AIC_BUILD_IMAGE`). triton, torch (with
+torchvision), UCX and NIXL, and the patched HIP library build in parallel;
+vLLM and LMCache follow. A project whose inputs did not change since a stored
+build is fetched instead of rebuilt.
+
 ## Testing a change to the wheels from a PR
 
 Comment `/run-wheels` on the PR. The workflow builds the PR head SHA for the
-CDNA group on the SPUR cluster and uploads the wheels as a run artifact with
+CDNA group on the Azure runners and uploads the wheels as a run artifact with
 7-day retention.
 
 A PR run never publishes: no rolling release is touched, and nothing becomes

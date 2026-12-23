@@ -160,7 +160,7 @@ one request from there. Useful env (defaults are in
 
 ### 2.1 In CI
 
-Two GPU-free gates cover this path:
+Three GPU-free gates cover this path:
 
 - **AIC Check PRs and Patches** (`ubuntu-latest`, on every push/PR touching
   the image Dockerfiles, `docker/scripts/apply-github-prs.sh`, or `patches/**`)
@@ -169,11 +169,18 @@ Two GPU-free gates cover this path:
   onto its pinned upstream ref, byte-compiles the patched vLLM files, and
   validates every pack in `profiles/` through the emulator's own loader and
   oracle — including that the pack compose defaults to actually exists.
-- **AIC Nightly Emulate Test** (self-hosted → cluster) builds the emulation
-  image and serve-tests it on a CPU-only node. It is the only hardware-CI stage
-  that needs no GPU, so it does not compete with the smoke/tiny/cliff chain.
+- **Emulate Test** (`rocm-aic-emulate-test.yml`, GitHub-hosted) builds the
+  emulation image and checks the compose `vllm-emulator` service, because both
+  need a container engine.
+- **Emulate Wheels Test** (`rocm-aic-emulate-wheels-test.yml`, nightly and on
+  PRs touching the emulate build inputs) builds the CPU-only emulate wheel set
+  on an Azure runner (the `emulate` project of
+  [`external-builds/`](../external-builds/README.md)), installs it into a fresh
+  virtualenv and serves from it, asserting that the llm-emu hook, not a forward
+  pass, produced the completion. It is also the `emulate-smoke` stage of
+  `/run-ci-fast`, so that gate spends no GPU reservation on emulation.
 
-`make emulate-mp-test` (§6) is deliberately not in that nightly: it needs the
+`make emulate-mp-test` (§6) is deliberately not in these gates: it needs the
 production image, which needs a GPU-capable build node, so it belongs with the
 smoke/tiny chain rather than the GPU-free lane.
 

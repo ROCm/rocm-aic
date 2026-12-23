@@ -414,3 +414,7 @@ NIC
 NICs
 AppArmor
 gRPC
+TheRock
+triton
+ucx
+amdhip

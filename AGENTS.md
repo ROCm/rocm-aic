@@ -22,6 +22,7 @@ Unit tests:
 ```bash
 python3 -m unittest -v tests.test_aic_bake_env tests.test_gen_env_reference tests.test_runtime_defaults
 python3 -m unittest discover -s build_tools/github_actions/tests -p '*_test.py'
+python3 -m unittest discover -s external-builds/tests -p '*_test.py'
 ```
 
 ## Component versions
@@ -33,6 +34,11 @@ python3 -m unittest discover -s build_tools/github_actions/tests -p '*_test.py'
   `docker/build-image/` (push to `stage/docker/<name>` to publish a trial
   image); after `main` publishes it, set the pin to the digest the
   `rocm-aic-publish-build-image.yml` run prints.
+- **CI compiles in `external-builds/`.** The wheels CI builds and publishes
+  come from `external-builds/projects/<name>.py`, ported from the Dockerfiles'
+  compile stages. Until the Dockerfiles stop compiling, a change to one of
+  those stages must be ported to its module too; `ported_from_test.py` fails
+  until it is. See [external-builds/README.md](external-builds/README.md).
 - **The README is generated from the pins.** Its badges and stack table are
   rewritten from the bake file by the `readme-versions` pre-commit hook.
 - **Patches are numbered and minimal.** Prefer sending fixes upstream; keep
