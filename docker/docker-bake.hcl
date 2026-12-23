@@ -541,6 +541,21 @@ target "wheels-emulate" {
   secret     = tls_secret()
 }
 
+# ---- Build image (in no group) -----------------------------------------------
+# The container external-builds/ compiles in.  CI publishes it with
+# rocm-aic-publish-build-image.yml; locally:
+#   docker buildx bake -f docker/docker-bake.hcl build-image --load
+target "build-image" {
+  context    = "."
+  dockerfile = "docker/build-image/Dockerfile"
+  tags       = ["aic-build:local"]
+  args = {
+    ROCM_BASE_IMAGE = ROCM_BASE_IMAGE
+    ROCM_VERSION    = ROCM_VERSION
+  }
+  secret = tls_secret()
+}
+
 target "hsa-snoop" {
   context    = "."
   dockerfile = "docker/hsa-snoop/Dockerfile"
