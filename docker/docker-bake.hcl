@@ -76,9 +76,13 @@ variable "ROCM_RUNTIME_IMAGE" { default = "ubuntu:26.04" }
 
 # The image the external-builds/ projects compile in (target build-image,
 # published by rocm-aic-publish-build-image.yml), pinned by digest:
-# ghcr.io/rocm/rocm-aic/aic_build_ubuntu26_04@sha256:<digest>.  Bump it after a
-# run of that workflow on main; empty until the first one.
-variable "AIC_BUILD_IMAGE"    { default = "" }
+# ghcr.io/rocm/rocm-aic/aic_build_ubuntu26_04@sha256:<digest>.  Bump it to the
+# digest a run of that workflow on main prints.
+variable "AIC_BUILD_IMAGE"    { default = "ghcr.io/rocm/rocm-aic/aic_build_ubuntu26_04@sha256:7d8b60a47969fd02a33b02f53974bba5a38399954d9fb6d36a57fbdc0a67fe8d" }
+# The image the CPU-only emulate wheel set (external-builds/ project `emulate`)
+# compiles in.  Pinned by digest because the digest is part of the build's
+# fingerprint.
+variable "AIC_EMULATE_WHEELS_IMAGE" { default = "python:3.12-bookworm@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3" }
 
 # The apt repository of the ROCm runtime packages (for ROCM_RUNTIME_IMAGE's
 # Ubuntu release) and the key that signs it.  Only base-from-wheels reads
@@ -567,7 +571,8 @@ target "build-image" {
 # everything else.
 target "artifacts-args" {
   args = {
-    AIC_BUILD_IMAGE = AIC_BUILD_IMAGE
+    AIC_BUILD_IMAGE          = AIC_BUILD_IMAGE
+    AIC_EMULATE_WHEELS_IMAGE = AIC_EMULATE_WHEELS_IMAGE
   }
 }
 
