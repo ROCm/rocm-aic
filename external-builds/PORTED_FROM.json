@@ -1,0 +1,59 @@
+{
+  "comment": "Each compile stage and the files ported from it. external-builds/tests/ported_from_test.py fails when a stage's sha256 no longer matches; port the change, then update the sha256.",
+  "stages": [
+    {
+      "dockerfile": "docker/base/Dockerfile",
+      "stage": "base",
+      "sha256": "323bb90e2154d027ef599dd83648b7605f4ff5dbd697d3c24a0f72f84edc8dd9",
+      "ported_to": ["docker/build-image/install_build_deps.sh"]
+    },
+    {
+      "dockerfile": "docker/base/Dockerfile",
+      "stage": "build_triton",
+      "sha256": "d88b5cadb86a9ff4339ffb596a432ae8d7507db855a9d0cda60da51db224286d",
+      "ported_to": ["external-builds/projects/triton.py"]
+    },
+    {
+      "dockerfile": "docker/base/Dockerfile",
+      "stage": "build_pytorch",
+      "sha256": "6fd1296544d9fcb8c2f7c885fb181e4a02ae25b310638759b058c9668dfd79d2",
+      "ported_to": ["external-builds/projects/torch.py"]
+    },
+    {
+      "dockerfile": "docker/base/Dockerfile",
+      "stage": "build_torchvision",
+      "sha256": "a8b399dd9c7479c1be196b459bc2fd7c266e62faf2618f39b9b8f9127d2a11a4",
+      "ported_to": ["external-builds/projects/torch.py"]
+    },
+    {
+      "dockerfile": "docker/base/Dockerfile",
+      "stage": "build_nixl",
+      "sha256": "6488251f2f30f4e5c3332d10569649a196b7e7462cf688759d8a9386f961e1ce",
+      "ported_to": ["external-builds/projects/ucx.py", "external-builds/projects/nixl.py"]
+    },
+    {
+      "dockerfile": "docker/base/Dockerfile",
+      "stage": "build_clr_patch",
+      "sha256": "a04359c5c425235a72b2317a950c25d8bf0d4410f5515f59302a9e86b4317e7a",
+      "ported_to": ["external-builds/projects/amdhip64.py"]
+    },
+    {
+      "dockerfile": "docker/vllm/Dockerfile",
+      "stage": "build_vllm",
+      "sha256": "a2e4d3fc82f4ebe93f8b9c6fad70a5cd478f160301299b4c121774b7b5f589c8",
+      "ported_to": ["external-builds/projects/vllm.py", "external-builds/projects/emulate.py"]
+    },
+    {
+      "dockerfile": "docker/lmcache/Dockerfile",
+      "stage": "build_lmcache_wheel",
+      "sha256": "1a86d11cca583363663b37e4fd55b75a70f28d82e2d4f71366c254f86922ac1c",
+      "ported_to": ["external-builds/projects/lmcache.py"]
+    },
+    {
+      "dockerfile": "docker/wheels-emulate/Dockerfile",
+      "stage": "build",
+      "sha256": "7001bba7bf46edd44463eb0e654eddc85be342eb1c83c9baaeb3981c1f6d5e05",
+      "ported_to": ["external-builds/projects/emulate.py"]
+    }
+  ]
+}
