@@ -1,6 +1,6 @@
 # AIC Prometheus Metrics Reference
 
-**Generated:** 2026-12-23 15:15 UTC · **Total metrics:** 546 · **SHA:** `56daf7f`
+**Generated:** 2026-12-24 09:19 UTC · **Total metrics:** 548 · **SHA:** `fc3c7b7`
 
 ## Component Versions
 
@@ -20,20 +20,20 @@
 
 | Container | Image | Status |
 |-----------|-------|--------|
-| `aic-462135-amdgpu-exporter` | `rocm/device-metrics-exporter:v1.5.2` | Up About a minute |
-| `aic-462135-vllm-gpu0` | `aic-vllm:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
-| `aic-462135-lmcache` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
-| `aic-462135-alloy` | `grafana/alloy:v1.8.3` | Up About a minute |
-| `aic-462135-lmcache-coordinator` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
-| `aic-462135-loki` | `grafana/loki:3.5.0` | Up About a minute |
-| `aic-462135-client` | `aic-client:0.1.0` | Up About a minute |
-| `aic-462135-prometheus` | `prom/prometheus:v3.14.0` | Up About a minute |
-| `aic-462135-grafana` | `grafana/grafana:13.2.2` | Up About a minute |
+| `aic-465115-amdgpu-exporter` | `rocm/device-metrics-exporter:v1.5.2` | Up About a minute |
+| `aic-465115-vllm-gpu0` | `aic-vllm:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-465115-lmcache` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-465115-alloy` | `grafana/alloy:v1.8.3` | Up About a minute |
+| `aic-465115-lmcache-coordinator` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-465115-prometheus` | `prom/prometheus:v3.14.0` | Up About a minute |
+| `aic-465115-loki` | `grafana/loki:3.5.0` | Up About a minute |
+| `aic-465115-grafana` | `grafana/grafana:13.2.2` | Up About a minute |
+| `aic-465115-client` | `aic-client:0.1.0` | Up About a minute |
 
 ## Metrics Sources
 
 - [vllm](#vllm) — 97 metrics
-- [lmcache](#lmcache) — 24 metrics
+- [lmcache](#lmcache) — 26 metrics
 - [nixl](#nixl) — 22 metrics
 - [lmcache_coordinator](#lmcache-coordinator) — 9 metrics
 - [amdgpu_exporter](#amdgpu-exporter) — 131 metrics
@@ -145,6 +145,8 @@
 
 | Metric | Type | Description |
 |--------|------|-------------|
+| `grpc_server_call_duration_seconds` | histogram | End-to-end time taken to complete a call from server transport's perspective |
+| `grpc_server_call_started_total` | counter | Number of server calls started |
 | `lmcache_mp_active_p2p_lookup_jobs` | gauge | Number of active P2P lookup jobs |
 | `lmcache_mp_active_prefetch_jobs` | gauge | Number of active prefetch jobs |
 | `lmcache_mp_event_bus_drain_lag_seconds` | gauge | Seconds since the oldest queued event was published; 0.0 when empty.  Rising values mean the drain thread is falling behind. |
