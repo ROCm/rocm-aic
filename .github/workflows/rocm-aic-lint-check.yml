@@ -81,6 +81,8 @@ jobs:
       # stage changed without its external-builds/ port.
       - name: Test external-builds
         run: python3 -m unittest discover -v -s external-builds/tests -p '*_test.py'
+      - name: Test tools/check-wheel-arch.py
+        run: python3 -m unittest -v tests.test_check_wheel_arch
 
   # docs/ENVIRONMENT.md's variable tables are generated from the files that own
   # the defaults; this fails when a default changed without `make env-docs`, or

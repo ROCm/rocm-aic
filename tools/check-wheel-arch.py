@@ -38,8 +38,11 @@ import zipfile
 #     __CLANG_OFFLOAD_BUNDLE__ ... hipv4-amdgcn-amd-amdhsa--gfx942
 #
 # so this distinguishes "has kernels for gfx1250" from "mentions gfx1250".
-_GFX = re.compile(rb"amdgcn-amd-amdhsa--(?:gfx[0-9]{3,4}[a-z]?)")
-_GFX_NAME = re.compile(rb"gfx[0-9]{3,4}[a-z]?")
+#
+# A target is gfx<major><minor><stepping> with a hex stepping: gfx942, gfx1250,
+# and gfx90a, which a decimal-only pattern does not match.
+_GFX = re.compile(rb"amdgcn-amd-amdhsa--(?:gfx[0-9]{2,3}[0-9a-f])")
+_GFX_NAME = re.compile(rb"gfx[0-9]{2,3}[0-9a-f]")
 
 # Only these members can hold device code; scanning the whole archive on a
 # 389 MB torch wheel is needlessly slow.
