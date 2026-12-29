@@ -1,6 +1,6 @@
 # AIC Prometheus Metrics Reference
 
-**Generated:** 2026-12-28 09:26 UTC · **Total metrics:** 548 · **SHA:** `fc3c7b7`
+**Generated:** 2026-12-29 09:21 UTC · **Total metrics:** 548 · **SHA:** `fc3c7b7`
 
 ## Component Versions
 
@@ -20,15 +20,15 @@
 
 | Container | Image | Status |
 |-----------|-------|--------|
-| `aic-475586-amdgpu-exporter` | `rocm/device-metrics-exporter:v1.5.2` | Up About a minute |
-| `aic-475586-vllm-gpu0` | `aic-vllm:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
-| `aic-475586-alloy` | `grafana/alloy:v1.8.3` | Up About a minute |
-| `aic-475586-lmcache` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
-| `aic-475586-lmcache-coordinator` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
-| `aic-475586-client` | `aic-client:0.1.0` | Up About a minute |
-| `aic-475586-loki` | `grafana/loki:3.5.0` | Up About a minute |
-| `aic-475586-prometheus` | `prom/prometheus:v3.14.0` | Up About a minute |
-| `aic-475586-grafana` | `grafana/grafana:13.2.2` | Up About a minute |
+| `aic-480150-amdgpu-exporter` | `rocm/device-metrics-exporter:v1.5.2` | Up About a minute |
+| `aic-480150-vllm-gpu0` | `aic-vllm:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-480150-lmcache` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-480150-alloy` | `grafana/alloy:v1.8.3` | Up About a minute |
+| `aic-480150-lmcache-coordinator` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-480150-prometheus` | `prom/prometheus:v3.14.0` | Up About a minute |
+| `aic-480150-loki` | `grafana/loki:3.5.0` | Up About a minute |
+| `aic-480150-grafana` | `grafana/grafana:13.2.2` | Up About a minute |
+| `aic-480150-client` | `aic-client:0.1.0` | Up About a minute |
 
 ## Metrics Sources
 
