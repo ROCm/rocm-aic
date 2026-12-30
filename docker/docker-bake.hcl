@@ -121,6 +121,8 @@ variable "AGENTX_HARNESS_VERSION" { default = "1.0.14" }
 # A commit: agent-kv has no tags.
 variable "AGENT_KV_GIT_URL"      { default = "https://github.com/sbates130272/agent-kv" }
 variable "AGENT_KV_REF"          { default = "19fcc86be6e267839889567ce5d20dd0fed6bbaf" }
+# Simon Willison's `llm` CLI, behind aic-chat.
+variable "LLM_CLI_VERSION"       { default = "0.38" }
 
 # ---- Build knobs (override via env) ------------------------------------------
 
@@ -620,6 +622,7 @@ target "client" {
     AGENTX_HARNESS_VERSION = AGENTX_HARNESS_VERSION
     AGENT_KV_GIT_URL = AGENT_KV_GIT_URL
     AGENT_KV_REF     = AGENT_KV_REF
+    LLM_CLI_VERSION  = LLM_CLI_VERSION
   }
   cache-from = cache_from("noarch", "client")
   cache-to   = cache_to("noarch", "client")

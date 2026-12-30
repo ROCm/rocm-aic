@@ -462,6 +462,7 @@ help:
 	    'make client-build' 'Build the aic-client image (every benchmark client, aic-bench)' \
 	    'make bench-list' 'List the aic-bench subcommands' \
 	    'make bench BENCH=<subcommand>' 'Run aic-bench <subcommand> with BENCH_ARGS in aic-client' \
+	    'make chat' 'Chat with the running vLLM (llm chat in aic-client; CHAT_ARGS)' \
 	    'make vllm-reset-test' 'Verify LMCache L1+L2 KV retrieval end-to-end' \
 	    'make cliff' 'Run KV-cache cliff benchmark, write CSV to BENCH_LOGDIR/results/' \
 	    'make plot' 'Generate cliff PNG charts from BENCH_LOGDIR/results/ CSVs' \
@@ -610,6 +611,7 @@ list-vars:
 	    'AIPERF_VERSION' '$(or $(AIPERF_VERSION),<bake default>)' \
 	    'AGENTX_HARNESS_VERSION' '$(or $(AGENTX_HARNESS_VERSION),<bake default>)' \
 	    'AGENT_KV_REF' '$(or $(AGENT_KV_REF),<bake default>)' \
+	    'LLM_CLI_VERSION' '$(or $(LLM_CLI_VERSION),<bake default>)' \
 	    'BENCH' '$(BENCH)' \
 	    'BENCH_ARGS' '$(or $(BENCH_ARGS),<none>)' \
 	    'AGENT_SIMPLE_ARGS' '$(AGENT_SIMPLE_ARGS)'

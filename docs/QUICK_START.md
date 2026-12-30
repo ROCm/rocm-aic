@@ -99,6 +99,9 @@ concurrency levels to sweep. The same `aic-client` container runs the other
 benchmarks: `make bench-list` lists them, and
 [`benchmarks/README.md`](../benchmarks/README.md) describes them.
 
+To chat with the served model, `make chat` starts `llm chat` in the same
+container against the running vLLM; `CHAT_ARGS` goes to `llm chat`.
+
 ## 4. Plot the results
 
 ```bash

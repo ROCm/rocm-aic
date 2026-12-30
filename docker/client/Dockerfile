@@ -35,6 +35,7 @@ ARG AIPERF_VERSION=0.13.0
 ARG AGENTX_HARNESS_VERSION=1.0.14
 ARG AGENT_KV_GIT_URL=https://github.com/sbates130272/agent-kv
 ARG AGENT_KV_REF=19fcc86be6e267839889567ce5d20dd0fed6bbaf
+ARG LLM_CLI_VERSION=0.38
 
 ENV PIP_DISABLE_PIP_VERSION_CHECK=1 \
     PIP_NO_CACHE_DIR=1
@@ -69,6 +70,11 @@ RUN python -m venv /opt/aic/agentx-venv \
         "agentx-harness==${AGENTX_HARNESS_VERSION}" 'datasets>=4.7.0' \
     && ln -s /opt/aic/agentx-venv/bin/agentx /usr/local/bin/agentx
 
+# Simon Willison's `llm`, for interactive chat with the served model (aic-chat).
+RUN python -m venv /opt/aic/llm-venv \
+    && /opt/aic/llm-venv/bin/pip install "llm==${LLM_CLI_VERSION}" \
+    && ln -s /opt/aic/llm-venv/bin/llm /usr/local/bin/llm
+
 # The container runs as whatever uid the caller picks, which has no passwd
 # entry and owns nothing in the image: every path a tool writes by default
 # points at /tmp, and the mount points exist world-writable for a run that
@@ -86,6 +92,7 @@ RUN mkdir -m 1777 /hf_cache /logs
 
 COPY benchmarks/ /opt/aic/benchmarks/
 COPY --chmod=755 docker/client/aic-bench /usr/local/bin/aic-bench
+COPY --chmod=755 docker/client/aic-chat /usr/local/bin/aic-chat
 
 WORKDIR /opt/aic
 CMD ["sleep", "infinity"]

@@ -142,6 +142,7 @@ keeps equal to bake's.
 | `AIPERF_VERSION` | `0.13.0` | `docker/docker-bake.hcl` | `aiperf` release installed into the `aic-client` image, in its own virtualenv; `latest` takes whatever `PyPI` serves on the day of the build |
 | `AGENTX_HARNESS_VERSION` | `1.0.14` | `docker/docker-bake.hcl` | `agentx-harness` release installed into the `aic-client` image, in its own virtualenv, as `agentx`. The client the published AgentX results are produced with; it bundles its own `aiperf`, which alone defines the `agentx` scenario |
 | `AGENT_KV_REF` | `19fcc86be6e267839889567ce5d20dd0fed6bbaf` | `docker/docker-bake.hcl` | agent-kv commit installed into the `aic-client` image. A SHA, because agent-kv has no tags |
+| `LLM_CLI_VERSION` | `0.38` | `docker/docker-bake.hcl` | `llm` release installed into the `aic-client` image, in its own virtualenv; `aic-chat` and `make chat` run its `llm chat` |
 <!-- END generated:pins -->
 
 ### Source repositories
@@ -446,6 +447,7 @@ lists the subcommands. See
 | --- | --- | --- | --- |
 | `BENCH` | `list` | `mk/bench.mk` | `aic-bench` subcommand `make bench` runs |
 | `BENCH_ARGS` | (empty) | `mk/bench.mk` | Arguments `make bench` passes to the tool behind the subcommand, unchanged |
+| `CHAT_ARGS` | (empty) | `mk/bench.mk` | Arguments `make chat` passes to `llm chat`, e.g. `-s "<system prompt>"` |
 | `AIC_BENCH_ENDPOINT` | `http://aic-lmcache:8000` | `benchmarks/aic_bench_serve.py` | Server base URL on the `aic` bridge, without `/v1`; `aic-bench --endpoint`. `make bench` passes `BENCH_ENDPOINT`, or the running tiered vLLM |
 | `AIC_BENCH_MODEL` | (unset) | `benchmarks/common/kv_client.py` | Served model name; `aic-bench --model`. Empty takes the first model the endpoint lists |
 | `AIC_BENCH_OUT` | `/logs/bench` | `benchmarks/aic_bench_serve.py` | Results root in the container; `aic-bench --out`. A run writes to `<out>/<subcommand>/<UTC timestamp>/`, and `/logs` is `logs/` in the checkout |

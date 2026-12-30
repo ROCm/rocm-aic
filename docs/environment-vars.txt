@@ -63,6 +63,7 @@ KVBENCH_LMCACHE_VERSION: LMCache release (from `PyPI`) installed into the KVBenc
 AIPERF_VERSION: `aiperf` release installed into the `aic-client` image, in its own virtualenv; `latest` takes whatever `PyPI` serves on the day of the build
 AGENTX_HARNESS_VERSION: `agentx-harness` release installed into the `aic-client` image, in its own virtualenv, as `agentx`. The client the published AgentX results are produced with; it bundles its own `aiperf`, which alone defines the `agentx` scenario
 AGENT_KV_REF: agent-kv commit installed into the `aic-client` image. A SHA, because agent-kv has no tags
+LLM_CLI_VERSION: `llm` release installed into the `aic-client` image, in its own virtualenv; `aic-chat` and `make chat` run its `llm chat`
 
 [repositories]
 PYTORCH_GIT_URL: PyTorch source repository; override to build from a fork
@@ -287,6 +288,7 @@ BENCH_LOGDIR: Where non-Slurm runs write results and plots
 [client]
 BENCH: `aic-bench` subcommand `make bench` runs
 BENCH_ARGS: Arguments `make bench` passes to the tool behind the subcommand, unchanged
+CHAT_ARGS: Arguments `make chat` passes to `llm chat`, e.g. `-s "<system prompt>"`
 AIC_BENCH_ENDPOINT: Server base URL on the `aic` bridge, without `/v1`; `aic-bench --endpoint`. `make bench` passes `BENCH_ENDPOINT`, or the running tiered vLLM
 AIC_BENCH_MODEL: Served model name; `aic-bench --model`. Empty takes the first model the endpoint lists
 AIC_BENCH_OUT: Results root in the container; `aic-bench --out`. A run writes to `<out>/<subcommand>/<UTC timestamp>/`, and `/logs` is `logs/` in the checkout
