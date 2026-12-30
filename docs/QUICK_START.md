@@ -101,6 +101,8 @@ benchmarks: `make bench-list` lists them, and
 
 To chat with the served model, `make chat` starts `llm chat` in the same
 container against the running vLLM; `CHAT_ARGS` goes to `llm chat`.
+`make debate DEBATE_TOPIC="<motion>"` has two or more personas argue it
+(`DEBATE_ARGS="-n 4 -r 6"`, or `-p "Name=prompt"` per speaker).
 
 ## 4. Plot the results
 

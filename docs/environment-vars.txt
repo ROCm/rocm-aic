@@ -289,6 +289,8 @@ BENCH_LOGDIR: Where non-Slurm runs write results and plots
 BENCH: `aic-bench` subcommand `make bench` runs
 BENCH_ARGS: Arguments `make bench` passes to the tool behind the subcommand, unchanged
 CHAT_ARGS: Arguments `make chat` passes to `llm chat`, e.g. `-s "<system prompt>"`
+DEBATE_TOPIC: The motion `make debate` has its personas argue
+DEBATE_ARGS: Arguments `make debate` passes to `aic-debate`: `-n` speakers (2-6 built-in personas), `-r` rounds, `-p "Name=prompt"` per custom speaker
 AIC_BENCH_ENDPOINT: Server base URL on the `aic` bridge, without `/v1`; `aic-bench --endpoint`. `make bench` passes `BENCH_ENDPOINT`, or the running tiered vLLM
 AIC_BENCH_MODEL: Served model name; `aic-bench --model`. Empty takes the first model the endpoint lists
 AIC_BENCH_OUT: Results root in the container; `aic-bench --out`. A run writes to `<out>/<subcommand>/<UTC timestamp>/`, and `/logs` is `logs/` in the checkout

@@ -93,6 +93,7 @@ RUN mkdir -m 1777 /hf_cache /logs
 COPY benchmarks/ /opt/aic/benchmarks/
 COPY --chmod=755 docker/client/aic-bench /usr/local/bin/aic-bench
 COPY --chmod=755 docker/client/aic-chat /usr/local/bin/aic-chat
+COPY --chmod=755 docker/client/aic-debate /usr/local/bin/aic-debate
 
 WORKDIR /opt/aic
 CMD ["sleep", "infinity"]

@@ -9,7 +9,7 @@
 # .slurm/run-build-distribute.sh.  It says nothing about Slurm: these are
 # routinely run as single-node Slurm jobs via the wrappers in .slurm/.
 
-.PHONY: client-build bench bench-list chat cliff plot kvbench-up kvbench-down \
+.PHONY: client-build bench bench-list chat debate cliff plot kvbench-up kvbench-down \
         cliff-kvbench-local test-emulate-local capture-profile-local \
         test-rocjitsu-local agentx-corpus agentx-run agentx-sweep \
         agent-simple-run agent-kv-nvme-sweep
@@ -77,6 +77,16 @@ chat:
 	$(_wait_aic_client)
 	@$(_bench_endpoint); \
 	docker exec -it -e AIC_CHAT_URL="$$_ep" $(AIC_STACK)-client aic-chat $(CHAT_ARGS)
+
+# Personas debating DEBATE_TOPIC against the running vLLM; DEBATE_ARGS go to
+# aic-debate (e.g. "-n 4 -r 6", or -p "Name=prompt" per speaker).
+DEBATE_TOPIC ?=
+DEBATE_ARGS  ?=
+debate:
+	@test -n "$(DEBATE_TOPIC)" || { echo 'ERROR: set DEBATE_TOPIC="<motion>"' >&2; exit 1; }
+	$(_wait_aic_client)
+	@$(_bench_endpoint); \
+	docker exec -it -e AIC_CHAT_URL="$$_ep" $(AIC_STACK)-client aic-debate $(DEBATE_ARGS) -- "$(DEBATE_TOPIC)"
 
 cliff: prep-dirs
 	@test -n "$(BENCH_MODEL)" || { \

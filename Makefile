@@ -463,6 +463,7 @@ help:
 	    'make bench-list' 'List the aic-bench subcommands' \
 	    'make bench BENCH=<subcommand>' 'Run aic-bench <subcommand> with BENCH_ARGS in aic-client' \
 	    'make chat' 'Chat with the running vLLM (llm chat in aic-client; CHAT_ARGS)' \
+	    'make debate DEBATE_TOPIC=...' 'Personas debate a motion on the running vLLM (DEBATE_ARGS)' \
 	    'make vllm-reset-test' 'Verify LMCache L1+L2 KV retrieval end-to-end' \
 	    'make cliff' 'Run KV-cache cliff benchmark, write CSV to BENCH_LOGDIR/results/' \
 	    'make plot' 'Generate cliff PNG charts from BENCH_LOGDIR/results/ CSVs' \

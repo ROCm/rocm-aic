@@ -448,6 +448,8 @@ lists the subcommands. See
 | `BENCH` | `list` | `mk/bench.mk` | `aic-bench` subcommand `make bench` runs |
 | `BENCH_ARGS` | (empty) | `mk/bench.mk` | Arguments `make bench` passes to the tool behind the subcommand, unchanged |
 | `CHAT_ARGS` | (empty) | `mk/bench.mk` | Arguments `make chat` passes to `llm chat`, e.g. `-s "<system prompt>"` |
+| `DEBATE_TOPIC` | (empty) | `mk/bench.mk` | The motion `make debate` has its personas argue |
+| `DEBATE_ARGS` | (empty) | `mk/bench.mk` | Arguments `make debate` passes to `aic-debate`: `-n` speakers (2-6 built-in personas), `-r` rounds, `-p "Name=prompt"` per custom speaker |
 | `AIC_BENCH_ENDPOINT` | `http://aic-lmcache:8000` | `benchmarks/aic_bench_serve.py` | Server base URL on the `aic` bridge, without `/v1`; `aic-bench --endpoint`. `make bench` passes `BENCH_ENDPOINT`, or the running tiered vLLM |
 | `AIC_BENCH_MODEL` | (unset) | `benchmarks/common/kv_client.py` | Served model name; `aic-bench --model`. Empty takes the first model the endpoint lists |
 | `AIC_BENCH_OUT` | `/logs/bench` | `benchmarks/aic_bench_serve.py` | Results root in the container; `aic-bench --out`. A run writes to `<out>/<subcommand>/<UTC timestamp>/`, and `/logs` is `logs/` in the checkout |
