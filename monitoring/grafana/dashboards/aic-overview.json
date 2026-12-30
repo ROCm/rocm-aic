@@ -1708,7 +1708,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "avg by (gpu_id) (gpu_average_package_power{gpu_id=~\"$gpu_id\"})",
+          "expr": "avg by (gpu_id) (gpu_average_package_power{gpu_id=~\"$gpu_id\"} or gpu_package_power{gpu_id=~\"$gpu_id\"})",
           "legendFormat": "GPU {{gpu_id}}"
         }
       ],
@@ -7584,7 +7584,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "gpu_average_package_power",
+          "expr": "gpu_average_package_power or gpu_package_power",
           "legendFormat": "Power (W)",
           "refId": "B"
         }
@@ -8745,14 +8745,14 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "label_values(gpu_average_package_power, gpu_id)",
+        "definition": "label_values(gpu_used_vram, gpu_id)",
         "hide": 0,
         "includeAll": true,
         "multi": true,
         "name": "gpu_id",
         "options": [],
         "query": {
-          "query": "label_values(gpu_average_package_power, gpu_id)",
+          "query": "label_values(gpu_used_vram, gpu_id)",
           "refId": "A"
         },
         "refresh": 2,

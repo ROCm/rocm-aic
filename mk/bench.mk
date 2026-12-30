@@ -794,7 +794,7 @@ test-rocjitsu-local: prep-dirs
 	_imgs="$$_imgs $$("$$_cd" AIC_NODE_EXPORTER_IMAGE) $$("$$_cd" AIC_AMDGPU_EXPORTER_IMAGE)"; \
 	ssh $$_ssh_flags "$$_vmuser@localhost" \
 	    "for img in $$_imgs \
-	                grafana/loki:3.5.0 grafana/alloy:v1.8.3 python:3.12-slim; do \
+	                grafana/loki:3.7.11 grafana/alloy:v1.23.0 python:3.12-slim; do \
 	         sudo docker image inspect \$$img >/dev/null 2>&1 \
 	             && echo \"  \$$img already present\" \
 	             || { echo \"  Pulling \$$img ...\"; sudo docker pull -q \$$img; }; \

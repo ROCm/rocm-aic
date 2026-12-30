@@ -93,7 +93,6 @@
 x-lmcache-env: &lmcache-env
   PYTHONWARNINGS: "ignore::FutureWarning:google.auth.transport.grpc"
   LMCACHE_PORT: "${LMCACHE_PORT:-6555}"
-  LMCACHE_TRANSPORT: "${LMCACHE_TRANSPORT:-grpc}"
   LMCACHE_L1_SIZE_GB: "${LMCACHE_L1_SIZE_GB:-20}"
   GDS_MODE: "${GDS_MODE:-}"
   GDS_SLAB_DATA: "${GDS_SLAB_DATA:-}"
@@ -135,12 +134,8 @@ x-lmcache-env: &lmcache-env
 # default, which other containers cannot reach.
 x-lmcache-command: &lmcache-command
   - |
-    # --transport on every variant below is LMCACHE_TRANSPORT: grpc, or zmq,
-    # which LMCache v0.5.9 deprecates and a later release removes.  The vLLM
-    # connector has to match it, and picks its client from the scheme of
-    # lmcache.mp.host: grpc:// for grpc, tcp:// for zmq.  make derives the
-    # scheme from the same variable; a caller that passes its own
-    # KV_TRANSFER_ARG has to keep the two in step.
+    # gRPC is LMCache's only request transport since v0.6.0 removed ZMQ; the
+    # vLLM connector's lmcache.mp.host must use the grpc:// scheme.
     # Build coordinator flags once; empty when LMCACHE_COORDINATOR_URL is empty.
     # Out-of-image L2 adapter plugins: LMCache's `plugin` adapter type imports
     # a class from a dotted module path, which has to be on sys.path.  Point
@@ -174,7 +169,7 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport "$$LMCACHE_TRANSPORT" \
+        --transport grpc \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -192,7 +187,7 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport "$$LMCACHE_TRANSPORT" \
+        --transport grpc \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -216,7 +211,7 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport "$$LMCACHE_TRANSPORT" \
+        --transport grpc \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -274,7 +269,7 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport "$$LMCACHE_TRANSPORT" \
+        --transport grpc \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -297,7 +292,7 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport "$$LMCACHE_TRANSPORT" \
+        --transport grpc \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -316,7 +311,7 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport "$$LMCACHE_TRANSPORT" \
+        --transport grpc \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -732,7 +727,7 @@ services:
   # alloy: Grafana Alloy collector — tails container logs via Docker socket and ships to Loki.
   loki:
     profiles: [monitoring, monitoring-base]
-    image: grafana/loki:3.5.0
+    image: grafana/loki:3.7.11
     container_name: ${AIC_STACK:-aic}-loki
     networks:
       aic-network:
@@ -745,7 +740,7 @@ services:
 
   alloy:
     profiles: [monitoring, monitoring-base]
-    image: grafana/alloy:v1.8.3
+    image: grafana/alloy:v1.23.0
     container_name: ${AIC_STACK:-aic}-alloy
     networks:
       aic-network:
@@ -771,7 +766,7 @@ services:
   # ---------------------------------------------------------------------------
   prometheus:
     profiles: [monitoring, monitoring-base]
-    image: ${AIC_PROM_IMAGE:-prom/prometheus:v3.14.0}
+    image: ${AIC_PROM_IMAGE:-prom/prometheus:v3.17.0}
     container_name: ${AIC_STACK:-aic}-prometheus
     networks:
       aic-network:
@@ -822,7 +817,7 @@ services:
   # ---------------------------------------------------------------------------
   node-exporter:
     profiles: [monitoring, exporters, exporters-cpu, exporters-safe]
-    image: ${AIC_NODE_EXPORTER_IMAGE:-quay.io/prometheus/node-exporter:v1.12.1}
+    image: ${AIC_NODE_EXPORTER_IMAGE:-quay.io/prometheus/node-exporter:v1.13.1}
     container_name: ${AIC_STACK:-aic}-node-exporter
     networks:
       aic-network:
@@ -846,7 +841,7 @@ services:
   # ---------------------------------------------------------------------------
   amdgpu-exporter:
     profiles: [monitoring, exporters, exporters-safe]
-    image: ${AIC_AMDGPU_EXPORTER_IMAGE:-rocm/device-metrics-exporter:v1.5.2}
+    image: ${AIC_AMDGPU_EXPORTER_IMAGE:-rocm/device-metrics-exporter:v1.5.4}
     container_name: ${AIC_STACK:-aic}-amdgpu-exporter
     networks:
       aic-network:
@@ -911,7 +906,7 @@ services:
   # ---------------------------------------------------------------------------
   grafana:
     profiles: [monitoring, monitoring-base]
-    image: ${AIC_GRAFANA_IMAGE:-grafana/grafana:13.2.2}
+    image: ${AIC_GRAFANA_IMAGE:-grafana/grafana:13.4.1}
     container_name: ${AIC_STACK:-aic}-grafana
     networks:
       aic-network:

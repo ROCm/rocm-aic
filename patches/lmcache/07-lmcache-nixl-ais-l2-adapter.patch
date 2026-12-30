@@ -1,8 +1,8 @@
 diff --git a/lmcache/v1/distributed/l2_adapters/nixl_store_l2_adapter.py b/lmcache/v1/distributed/l2_adapters/nixl_store_l2_adapter.py
-index 0e04d918..a28ac7c5 100644
+index 66a91e565..2c1776770 100644
 --- a/lmcache/v1/distributed/l2_adapters/nixl_store_l2_adapter.py
 +++ b/lmcache/v1/distributed/l2_adapters/nixl_store_l2_adapter.py
-@@ -939,12 +939,13 @@ _VALID_NIXL_BACKENDS = (
+@@ -1021,12 +1021,13 @@ _VALID_NIXL_BACKENDS = (
      "GDS",
      "GDS_MT",
      "POSIX",
@@ -17,22 +17,22 @@ index 0e04d918..a28ac7c5 100644
  
  
  class NixlStoreL2AdapterConfig(L2AdapterConfigBase):
-diff --git a/tests/v1/distributed/test_nixl_store_l2_adapter.py b/tests/v1/distributed/test_nixl_store_l2_adapter.py
-index 3836e78f..04a29468 100644
---- a/tests/v1/distributed/test_nixl_store_l2_adapter.py
-+++ b/tests/v1/distributed/test_nixl_store_l2_adapter.py
-@@ -39,12 +39,24 @@ from lmcache.v1.distributed.internal_api import (  # noqa: E402
-     L1MemoryDesc,
+diff --git a/tests/v1/distributed/l2_adapters/nixl_store/test_nixl_store_l2_adapter.py b/tests/v1/distributed/l2_adapters/nixl_store/test_nixl_store_l2_adapter.py
+index 948d407fd..c47f618a6 100644
+--- a/tests/v1/distributed/l2_adapters/nixl_store/test_nixl_store_l2_adapter.py
++++ b/tests/v1/distributed/l2_adapters/nixl_store/test_nixl_store_l2_adapter.py
+@@ -42,6 +42,7 @@ from lmcache.v1.distributed.internal_api import (  # noqa: E402
      L2AdapterListener,
+     L2StoreResult,
  )
 +from lmcache.v1.distributed.l2_adapters import create_l2_adapter  # noqa: E402
+ from lmcache.v1.distributed.l2_adapters.base import L2TaskId  # noqa: E402
  from lmcache.v1.distributed.l2_adapters.nixl_store_l2_adapter import (  # noqa: E402
      NixlStoreL2Adapter,
-     NixlStoreL2AdapterConfig,
+@@ -49,6 +50,17 @@ from lmcache.v1.distributed.l2_adapters.nixl_store_l2_adapter import (  # noqa:
  )
  
  
-+
 +def test_nixl_store_adapter_requires_l1_memory_desc():
 +    config = NixlStoreL2AdapterConfig(
 +        backend="AIS",
@@ -42,6 +42,7 @@ index 3836e78f..04a29468 100644
 +
 +    with pytest.raises(ValueError, match="l1_memory_desc is required"):
 +        create_l2_adapter(config)
++
 +
  class _RecordingListener(L2AdapterListener):
      """Listener that records all events for inspection in tests."""

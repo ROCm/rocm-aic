@@ -523,10 +523,10 @@ FROM vllm AS emulate
 # process loads only the client -- the connector, its adapters and the
 # transport, about a fifth of the package -- so what goes in beside the wheel
 # is the requirement set LMCache defines for that client
-# (docker/lmcache/client-requirements.txt).  The server set cost vLLM its own
-# opentelemetry: it caps opentelemetry-api at 1.40.0, vLLM requires >= 1.45.1,
-# and whichever was installed second won.  It also brought the CUDA 13 runtime
-# of the PyPI wheel.  The client set has no such cap.
+# (docker/lmcache/client-requirements.txt).  Through v0.5.9 the server set cost
+# vLLM its own opentelemetry: it capped opentelemetry-api at 1.40.0, vLLM
+# requires >= 1.45.1, and whichever was installed second won (v0.6.0 dropped
+# the cap).  It also brings the CUDA 13 runtime of the PyPI wheel.
 #
 # So this image does not satisfy the lmcache wheel's metadata, and `pip3 check`
 # says so.  The checks below stand in for it: the client is the pinned
@@ -551,7 +551,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     rm /tmp/held-constraints.txt && \
     pip3 uninstall -y --break-system-packages nvtx && \
     python3 -c 'import importlib.metadata as m, sys; v = m.version("lmcache"); assert v == sys.argv[1], f"lmcache {v} installed, expected {sys.argv[1]}"' "${_ver}" && \
-    VLLM_EMULATOR_ENABLE_ORACLE=1 python3 -c 'import vllm.entrypoints.openai.api_server, lmcache.integration.vllm.vllm_multi_process_adapter, lmcache.v1.client.transport.zmq_impl.client, lmcache.v1.client.transport.grpc_impl.client; from lmcache import device_ops; print("vLLM + lmcache MP adapter imports OK")' && \
+    VLLM_EMULATOR_ENABLE_ORACLE=1 python3 -c 'import vllm.entrypoints.openai.api_server, lmcache.integration.vllm.vllm_multi_process_adapter, lmcache.v1.client.transport.grpc_impl.client; from lmcache import device_ops; print("vLLM + lmcache MP adapter imports OK")' && \
     python3 -c 'import opentelemetry.exporter.otlp.proto.grpc.trace_exporter, opentelemetry.exporter.otlp.proto.http.trace_exporter, vllm.tracing.otel as o; assert o.is_otel_available(), "vLLM tracing cannot load opentelemetry"; print("vLLM tracing imports OK on opentelemetry", __import__("importlib.metadata").metadata.version("opentelemetry-api"))' && \
     python3 /tmp/check_client_requirements.py /tmp/lmcache-client-requirements.txt
 
@@ -634,7 +634,7 @@ RUN --mount=type=cache,target=/root/.cache/pip \
     pip3 uninstall -y --break-system-packages nvtx && \
     python3 -c 'import importlib.metadata as m, sys; d = sorted(x.name for x in m.distributions() if x.name.startswith("cupy")); assert d == ["cupy-rocm-7-0"], f"expected only cupy-rocm-7-0, found {d}"; v = m.version("cupy-rocm-7-0"); assert v == sys.argv[1], f"cupy-rocm-7-0 {v} installed, expected {sys.argv[1]}"' "${CUPY_VERSION}" && \
     python3 -c 'import importlib.metadata as m, sys; d = [x for x in m.distributions() if x.name == "lmcache"]; assert len(d) == 1 and d[0].read_text("direct_url.json"), "lmcache is not the single aic-lmcache wheel build"; v = d[0].version; assert v == sys.argv[1], f"lmcache {v} installed, expected {sys.argv[1]}"' "${LMCACHE_REF#v}" && \
-    VLLM_EMULATOR_ENABLE_ORACLE=1 python3 -c 'import vllm.entrypoints.openai.api_server, vllm.benchmarks.serve, lmcache.integration.vllm.vllm_multi_process_adapter, lmcache.v1.client.transport.zmq_impl.client, lmcache.v1.client.transport.grpc_impl.client; from lmcache import device_ops; print("vLLM + lmcache MP adapter imports OK")' && \
+    VLLM_EMULATOR_ENABLE_ORACLE=1 python3 -c 'import vllm.entrypoints.openai.api_server, vllm.benchmarks.serve, lmcache.integration.vllm.vllm_multi_process_adapter, lmcache.v1.client.transport.grpc_impl.client; from lmcache import device_ops; print("vLLM + lmcache MP adapter imports OK")' && \
     python3 -c 'import opentelemetry.exporter.otlp.proto.grpc.trace_exporter, opentelemetry.exporter.otlp.proto.http.trace_exporter, vllm.tracing.otel as o; assert o.is_otel_available(), "vLLM tracing cannot load opentelemetry"; print("vLLM tracing imports OK on opentelemetry", __import__("importlib.metadata").metadata.version("opentelemetry-api"))' && \
     python3 /tmp/check_client_requirements.py /tmp/lmcache-client-requirements.txt
 

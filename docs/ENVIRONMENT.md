@@ -124,11 +124,11 @@ keeps equal to bake's.
 | `PYTORCH_REF` | `28af14b6966ded1995d135b28849afbcf10c293f` | `docker/docker-bake.hcl` | `ROCm/pytorch` commit built from source. A SHA, because `ROCm/pytorch` tags no release of the series |
 | `PYTORCH_SERIES` | `2.16` | `docker/docker-bake.hcl` | Display only: the torch series in the image tag, README and release notes, and the CPU torch the emulate builds install. Bump with `PYTORCH_REF` |
 | `TORCHVISION_REF` | `v0.29.2` | `docker/docker-bake.hcl` | Ref of torchvision built against that PyTorch |
-| `VLLM_REF` | `v0.35.0` | `docker/docker-bake.hcl` | vLLM ref |
+| `VLLM_REF` | `v0.36.0` | `docker/docker-bake.hcl` | vLLM ref |
 | `LLM_EMU_REF` | `b71c602` | `docker/docker-bake.hcl` | llm-emu ref (the emulation plugin) |
-| `AITER_REF` | `v0.1.32` | `docker/docker-bake.hcl` | ROCm AITER ref installed into every image; override only together with a validated `FLASH_ATTN_REF` |
+| `AITER_REF` | `v0.1.34` | `docker/docker-bake.hcl` | ROCm AITER ref installed into every image; override only together with a validated `FLASH_ATTN_REF` |
 | `FLASH_ATTN_REF` | `4a948e9c` | `docker/docker-bake.hcl` | FlashAttention ref, built for the CDNA (`gfx9*`) arches only |
-| `LMCACHE_REF` | `v0.5.9` | `docker/docker-bake.hcl` | LMCache ref |
+| `LMCACHE_REF` | `v0.6.0` | `docker/docker-bake.hcl` | LMCache ref |
 | `NIXL_REF` | `v1.6.0` | `docker/docker-bake.hcl` | NIXL ref |
 | `CUPY_VERSION` | `14.2.0` | `docker/docker-bake.hcl` | `cupy-rocm-7-0` release installed into `aic-lmcache` and `aic-vllm` |
 | `UCX_REF` | `v1.23.0` | `docker/docker-bake.hcl` | UCX ref (NIXL's transport) source-built into the base image |
@@ -298,8 +298,7 @@ keeps equal to bake's.
 <!-- BEGIN generated:lmcache -->
 | Variable | Default | Owner | Description |
 | --- | --- | --- | --- |
-| `LMCACHE_PORT` | `6555` | `docker/docker-compose.yml` | Request port of the LMCache MP server (gRPC, or ZMQ with `LMCACHE_TRANSPORT=zmq`) |
-| `LMCACHE_TRANSPORT` | `grpc` | `docker/docker-compose.yml` | Request transport between vLLM and the LMCache server: `grpc`, or `zmq`, which LMCache deprecates and will remove. make gives the connector the matching URL scheme (`grpc://` or `tcp://`); a hand-written `KV_TRANSFER_ARG` has to match too |
+| `LMCACHE_PORT` | `6555` | `docker/docker-compose.yml` | gRPC request port of the LMCache MP server |
 | `LMCACHE_L1_SIZE_GB` | `20` | `docker/docker-compose.yml` | L1 cap in GiB: DRAM in the standard mode, slab size in GDS mode |
 | `AIC_L2_BACKEND` | `nixl_posix_dynamic`; `nixl_posix` (`lmcache-emulator`); `nixl_posix` (`Makefile`, SPUR) | `docker/docker-compose.yml` | L2 backend: `nixl_posix_dynamic` (NIXL POSIX, one file per KV chunk, kept across restarts), `nixl_posix` (NIXL POSIX on a fixed pool of files), `nixl` (AIS NVMe plus POSIX NFS; does not start on ROCm 10.2, where hipFile takes GPU memory only), `local_disk` (LMCache's own disk backend through a mounted config) or `none`. `nixl_posix` is the SPUR and emulation default |
 | `AIC_NIXL_BACKEND` | `AIS` | `docker/docker-compose.yml` | NIXL plugin of the `nixl` backend: `AIS` (hipFile, P2PDMA) or `POSIX` |
@@ -401,13 +400,13 @@ See [METRICS_TELEMETRY.md](METRICS_TELEMETRY.md).
 | `AIC_MONITORING` | `1` | `monitoring/monitoring-lib.sh` | Slurm jobs: `1` starts the Prometheus sidecar, `0` skips it |
 | `AIC_EXPORTERS` | `1`; `safe` (`Makefile`, SPUR) | `monitoring/monitoring-lib.sh` | Slurm jobs: `1` also starts the containerized exporter fleet, `0` is Prometheus only, `safe` is the subset SPUR permits. `make` exports `safe` on SPUR; the local make targets pick exporters with compose profiles instead |
 | `AIC_METRICS_DIR` | `../logs/prometheus`; `$(CURDIR)/logs/prometheus` (`Makefile`); `${REPO}/logs/${SLURM_JOB_ID:-manual}/prometheus` (`.slurm/run-cliff.sbatch`) | `docker/docker-compose.yml` | Prometheus TSDB directory. The cliff job writes it under its own log directory |
-| `AIC_PROM_IMAGE` | `prom/prometheus:v3.14.0` | `docker/docker-compose.yml` | Prometheus image |
+| `AIC_PROM_IMAGE` | `prom/prometheus:v3.17.0` | `docker/docker-compose.yml` | Prometheus image |
 | `AIC_PROM_RETENTION` | `90d` | `docker/docker-compose.yml` | Prometheus TSDB retention |
 | `PROM_UID` | `65534` | `docker/docker-compose.yml` | User id Prometheus runs as, so it can write the TSDB directory; make passes the caller's |
 | `PROM_GID` | `65534` | `docker/docker-compose.yml` | Group id Prometheus runs as |
-| `AIC_GRAFANA_IMAGE` | `grafana/grafana:13.2.2` | `docker/docker-compose.yml` | Grafana image |
-| `AIC_NODE_EXPORTER_IMAGE` | `quay.io/prometheus/node-exporter:v1.12.1` | `docker/docker-compose.yml` | Node exporter image |
-| `AIC_AMDGPU_EXPORTER_IMAGE` | `rocm/device-metrics-exporter:v1.5.2` | `docker/docker-compose.yml` | AMD GPU metrics exporter image |
+| `AIC_GRAFANA_IMAGE` | `grafana/grafana:13.4.1` | `docker/docker-compose.yml` | Grafana image |
+| `AIC_NODE_EXPORTER_IMAGE` | `quay.io/prometheus/node-exporter:v1.13.1` | `docker/docker-compose.yml` | Node exporter image |
+| `AIC_AMDGPU_EXPORTER_IMAGE` | `rocm/device-metrics-exporter:v1.5.4` | `docker/docker-compose.yml` | AMD GPU metrics exporter image |
 | `AIC_NVME_EXPORTER_IMAGE` | `aic-nvme-exporter:local`; `aic-nvme-exporter:latest` (`.slurm/run-build-distribute.sh`) | `docker/docker-compose.yml` | NVMe exporter image. A local bake tags it `:local`; the Slurm build stores it as `:latest` |
 | `AIC_RDMA_EXPORTER_IMAGE` | `aic-rdma-exporter:local`; `aic-rdma-exporter:latest` (`.slurm/run-build-distribute.sh`) | `docker/docker-compose.yml` | RDMA exporter image; tagged like the NVMe one |
 | `AIC_HSA_SNOOP_PID_MODE` | `host` (only when unset); `container:${AIC_STACK}-lmcache` (`monitoring/monitoring-lib.sh`) | `docker/docker-compose.yml` | PID namespace of the hsa-snoop container. Empty means private. Only `host` yields per-process metrics at all, because the kprobe reports host PIDs and a queue whose pid is invisible is dropped at its first unreadable poll; SPUR refuses that, so make and the monitoring library default it to `container:<stack>-lmcache` there, which exports queue counts only |

@@ -1,4 +1,4 @@
-# Wire the LLM-Emu emulator (github.com/AKafakA/llm-emu) into vLLM v0.35.0.
+# Wire the LLM-Emu emulator (github.com/AKafakA/llm-emu) into vLLM v0.36.0 (unchanged from v0.35.0).
 #
 # Two independent, env-gated features -- both no-ops when their env var is
 # unset, so a normal GPU serve is bit-identical to stock vLLM:

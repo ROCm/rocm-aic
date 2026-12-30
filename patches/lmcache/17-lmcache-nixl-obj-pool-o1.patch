@@ -30,13 +30,13 @@
 # quarantine); it is still open and not in v0.5.8.  Drop this patch once the
 # pinned ref contains it.
 #
-# Rebased onto LMCache v0.5.8.  Applies after patches 07-16; its test hunk
+# Rebased onto LMCache v0.6.0.  Applies after patches 07-16; its test hunk
 # sits on top of 07's.
 diff --git a/lmcache/v1/distributed/l2_adapters/nixl_store_l2_adapter.py b/lmcache/v1/distributed/l2_adapters/nixl_store_l2_adapter.py
-index 7ade0371..0488da25 100644
+index f47d460b8..da0feb179 100644
 --- a/lmcache/v1/distributed/l2_adapters/nixl_store_l2_adapter.py
 +++ b/lmcache/v1/distributed/l2_adapters/nixl_store_l2_adapter.py
-@@ -78,15 +78,26 @@ class NixlStoreObj:
+@@ -101,15 +101,26 @@ class NixlStoreObj:
  
  
  class NixlObjPool:
@@ -65,7 +65,7 @@ index 7ade0371..0488da25 100644
          self._lock = threading.Lock()
  
      @property
-@@ -108,11 +119,15 @@ class NixlObjPool:
+@@ -131,11 +142,15 @@ class NixlObjPool:
              RuntimeError: If fewer than ``num_objs`` slots remain in the pool.
          """
          with self._lock:
@@ -84,7 +84,7 @@ index 7ade0371..0488da25 100644
              return allocated
  
      def batched_free(self, obj_indices: list[int]) -> None:
-@@ -123,7 +138,15 @@ class NixlObjPool:
+@@ -146,7 +161,15 @@ class NixlObjPool:
              obj_indices: Indices previously obtained from ``batched_allocate``.
          """
          with self._lock:
@@ -101,7 +101,7 @@ index 7ade0371..0488da25 100644
  
      def get_slot_usage(self) -> tuple[float, float]:
          """
-@@ -137,7 +160,7 @@ class NixlObjPool:
+@@ -160,7 +183,7 @@ class NixlObjPool:
          with self._lock:
              if self._total == 0:
                  return (0.0, 0.0)
@@ -110,7 +110,7 @@ index 7ade0371..0488da25 100644
              return (usage, usage)
  
  
-@@ -701,8 +724,7 @@ class NixlStoreL2Adapter(L2AdapterInterface):
+@@ -747,8 +770,7 @@ class NixlStoreL2Adapter(L2AdapterInterface):
                  1 for obj in self._memory_objects.values() if obj.pin_count > 0
              )
          pool = self.nixl_agent.pool
@@ -120,13 +120,13 @@ index 7ade0371..0488da25 100644
          return {
              "is_healthy": self._loop_thread.is_alive(),
              "type": "NixlStoreL2Adapter",
-diff --git a/tests/v1/distributed/test_nixl_store_l2_adapter.py b/tests/v1/distributed/test_nixl_store_l2_adapter.py
-index 04a29468..502a908d 100644
---- a/tests/v1/distributed/test_nixl_store_l2_adapter.py
-+++ b/tests/v1/distributed/test_nixl_store_l2_adapter.py
-@@ -41,12 +41,44 @@ from lmcache.v1.distributed.internal_api import (  # noqa: E402
- )
+diff --git a/tests/v1/distributed/l2_adapters/nixl_store/test_nixl_store_l2_adapter.py b/tests/v1/distributed/l2_adapters/nixl_store/test_nixl_store_l2_adapter.py
+index c47f618a6..5ad4b40f3 100644
+--- a/tests/v1/distributed/l2_adapters/nixl_store/test_nixl_store_l2_adapter.py
++++ b/tests/v1/distributed/l2_adapters/nixl_store/test_nixl_store_l2_adapter.py
+@@ -45,11 +45,43 @@ from lmcache.v1.distributed.internal_api import (  # noqa: E402
  from lmcache.v1.distributed.l2_adapters import create_l2_adapter  # noqa: E402
+ from lmcache.v1.distributed.l2_adapters.base import L2TaskId  # noqa: E402
  from lmcache.v1.distributed.l2_adapters.nixl_store_l2_adapter import (  # noqa: E402
 +    NixlObjPool,
      NixlStoreL2Adapter,
@@ -165,7 +165,6 @@ index 04a29468..502a908d 100644
 +        assert pool.get_slot_usage() == (5 / 6, 5 / 6)
 +
 +
- 
  def test_nixl_store_adapter_requires_l1_memory_desc():
      config = NixlStoreL2AdapterConfig(
          backend="AIS",

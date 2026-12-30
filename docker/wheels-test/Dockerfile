@@ -189,7 +189,7 @@ RUN --mount=type=bind,from=wheels,target=/w \
     fi && \
     echo "torch intact: ${_after}" && \
     if [ "${#_emu[@]}" -gt 0 ]; then \
-        VLLM_EMULATOR_ENABLE_ORACLE=1 python3 -c 'import vllm.entrypoints.openai.api_server, vllm.benchmarks.serve, vllm_emulator.hooks.executor_hook, lmcache.integration.vllm.vllm_multi_process_adapter, lmcache.v1.client.transport.zmq_impl.client, lmcache.v1.client.transport.grpc_impl.client; from lmcache import device_ops; print("vLLM + lmcache MP adapter imports OK")' && \
+        VLLM_EMULATOR_ENABLE_ORACLE=1 python3 -c 'import vllm.entrypoints.openai.api_server, vllm.benchmarks.serve, vllm_emulator.hooks.executor_hook, lmcache.integration.vllm.vllm_multi_process_adapter, lmcache.v1.client.transport.grpc_impl.client; from lmcache import device_ops; print("vLLM + lmcache MP adapter imports OK")' && \
         python3 -c 'import opentelemetry.exporter.otlp.proto.grpc.trace_exporter, opentelemetry.exporter.otlp.proto.http.trace_exporter, vllm.tracing.otel as o; assert o.is_otel_available(), "vLLM tracing cannot load opentelemetry"; print("vLLM tracing imports OK on opentelemetry", __import__("importlib.metadata").metadata.version("opentelemetry-api"))' && \
         python3 /tmp/check_client_requirements.py /tmp/lmcache-client-requirements.txt; \
     else \
