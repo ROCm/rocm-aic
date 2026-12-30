@@ -184,7 +184,7 @@ LMCACHE_PORT: gRPC request port of the LMCache MP server
 LMCACHE_L1_SIZE_GB: L1 cap in GiB: DRAM in the standard mode, slab size in GDS mode
 AIC_L2_BACKEND: L2 backend: `nixl_posix_dynamic` (NIXL POSIX, one file per KV chunk, kept across restarts), `nixl_posix` (NIXL POSIX on a fixed pool of files), `nixl` (AIS NVMe plus POSIX NFS; does not start on ROCm 10.2, where hipFile takes GPU memory only), `local_disk` (LMCache's own disk backend through a mounted config) or `none`. `nixl_posix` is the SPUR and emulation default
 AIC_NIXL_BACKEND: NIXL plugin of the `nixl` backend: `AIS` (hipFile, P2PDMA) or `POSIX`
-AIC_NIXL_USE_DIRECT_IO: `O_DIRECT` for the AIS NVMe pool. The `nixl` backend's NFS pool always uses buffered I/O
+AIC_NIXL_USE_DIRECT_IO: `O_DIRECT` for the AIS NVMe pool. The NFS pool of the `nixl` backend always uses buffered I/O
 LMCACHE_NVME_POOL: NIXL pool slots of the NVMe adapter
 LMCACHE_NVME_SLOT_SIZE: File size per NVMe pool slot, bytes (256 MiB)
 LMCACHE_NFS_POOL: NIXL pool slots of the NFS adapter

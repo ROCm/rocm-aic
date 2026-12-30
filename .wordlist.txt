@@ -233,6 +233,7 @@ RoCE
 RoCEv2
 rocm
 ROCm
+RCCL
 ROCR
 RSS
 sbatch
