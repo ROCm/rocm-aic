@@ -2775,7 +2775,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 145,
+        "y": 153,
         "w": 24,
         "h": 1
       },
@@ -2806,7 +2806,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 146,
+        "y": 154,
         "w": 8,
         "h": 8
       },
@@ -2861,7 +2861,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 146,
+        "y": 154,
         "w": 8,
         "h": 8
       },
@@ -2916,7 +2916,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 146,
+        "y": 154,
         "w": 8,
         "h": 8
       },
@@ -2954,7 +2954,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 154,
+        "y": 162,
         "w": 24,
         "h": 1
       },
@@ -2968,7 +2968,7 @@
       "id": 9902,
       "gridPos": {
         "x": 0,
-        "y": 155,
+        "y": 163,
         "w": 4,
         "h": 4
       },
@@ -3024,7 +3024,7 @@
       "id": 9903,
       "gridPos": {
         "x": 4,
-        "y": 155,
+        "y": 163,
         "w": 4,
         "h": 4
       },
@@ -3080,7 +3080,7 @@
       "id": 9904,
       "gridPos": {
         "x": 8,
-        "y": 155,
+        "y": 163,
         "w": 4,
         "h": 4
       },
@@ -3136,7 +3136,7 @@
       "id": 9905,
       "gridPos": {
         "x": 12,
-        "y": 155,
+        "y": 163,
         "w": 12,
         "h": 4
       },
@@ -3191,7 +3191,7 @@
       "id": 9906,
       "gridPos": {
         "x": 0,
-        "y": 159,
+        "y": 167,
         "w": 24,
         "h": 8
       },
@@ -3234,7 +3234,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 167,
+        "y": 175,
         "w": 24,
         "h": 1
       },
@@ -3265,7 +3265,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 168,
+        "y": 176,
         "w": 8,
         "h": 8
       },
@@ -3309,7 +3309,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 168,
+        "y": 176,
         "w": 4,
         "h": 4
       },
@@ -3359,7 +3359,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 168,
+        "y": 176,
         "w": 4,
         "h": 4
       },
@@ -3412,7 +3412,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 168,
+        "y": 176,
         "w": 8,
         "h": 8
       },
@@ -3467,7 +3467,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 197,
+        "y": 205,
         "w": 24,
         "h": 4
       },
@@ -3505,7 +3505,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 176,
+        "y": 184,
         "w": 24,
         "h": 1
       },
@@ -3537,7 +3537,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 177,
+        "y": 185,
         "w": 12,
         "h": 8
       },
@@ -3584,7 +3584,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 177,
+        "y": 185,
         "w": 6,
         "h": 8
       },
@@ -3631,7 +3631,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 177,
+        "y": 185,
         "w": 6,
         "h": 8
       },
@@ -3686,7 +3686,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 185,
+        "y": 193,
         "w": 24,
         "h": 4
       },
@@ -3733,7 +3733,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 189,
+        "y": 197,
         "w": 12,
         "h": 8
       },
@@ -3788,7 +3788,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 189,
+        "y": 197,
         "w": 6,
         "h": 8
       },
@@ -3835,7 +3835,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 189,
+        "y": 197,
         "w": 6,
         "h": 8
       },
@@ -4053,7 +4053,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 201
+        "y": 209
       },
       "id": 200,
       "title": "vLLM \u2014 Extended",
@@ -4087,7 +4087,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 202
+        "y": 210
       },
       "id": 80,
       "title": "GPU KV Cache Usage %",
@@ -4134,7 +4134,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 202
+        "y": 210
       },
       "id": 81,
       "title": "E2E Request Latency p50 / p95 (s)",
@@ -4189,7 +4189,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 202
+        "y": 210
       },
       "id": 82,
       "title": "Inter-Token Latency p50 / p95 (s)",
@@ -4244,7 +4244,7 @@
         "h": 8,
         "w": 6,
         "x": 0,
-        "y": 210
+        "y": 218
       },
       "id": 83,
       "title": "GPU Prefix Cache Hit Rate",
@@ -4316,7 +4316,7 @@
         "h": 8,
         "w": 6,
         "x": 6,
-        "y": 210
+        "y": 218
       },
       "id": 84,
       "title": "Preemptions & Mean Queue Time",
@@ -4369,7 +4369,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 210,
+        "y": 218,
         "w": 6,
         "h": 8
       },
@@ -4424,7 +4424,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 210
+        "y": 218
       },
       "id": 85,
       "title": "Estimated GPU FLOP & Memory Bandwidth Rate",
@@ -4467,7 +4467,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 247
+        "y": 255
       },
       "id": 201,
       "title": "LMCache \u2014 Extended",
@@ -4499,7 +4499,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 248
+        "y": 256
       },
       "id": 90,
       "title": "L1\u2192GPU Load Throughput (GB/s)",
@@ -4565,7 +4565,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 248
+        "y": 256
       },
       "id": 91,
       "title": "L2 In-Flight Store Queue Depth",
@@ -4612,7 +4612,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 248
+        "y": 256
       },
       "id": 92,
       "title": "Chunk Reuse Gap (s) \u2014 Cache Effectiveness",
@@ -4669,7 +4669,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 256
+        "y": 264
       },
       "id": 93,
       "title": "LMCache Operation Rate",
@@ -4738,7 +4738,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 256
+        "y": 264
       },
       "id": 94,
       "title": "LMCache L0\u2192L1 Throughput",
@@ -4777,7 +4777,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 288
+        "y": 296
       },
       "id": 202,
       "title": "Node \u2014 Extended",
@@ -4809,7 +4809,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 289
+        "y": 297
       },
       "id": 95,
       "title": "System Load (1m / 5m / 15m)",
@@ -4872,7 +4872,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 289
+        "y": 297
       },
       "id": 96,
       "title": "NVMe Capacity Used (bytes)",
@@ -4927,7 +4927,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 289
+        "y": 297
       },
       "id": 97,
       "title": "IO Pressure (PSI stalled seconds rate)",
@@ -4982,7 +4982,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 297
+        "y": 305
       },
       "id": 98,
       "title": "InfiniBand / RoCE Port Throughput (B/s)",
@@ -5037,7 +5037,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 297
+        "y": 305
       },
       "id": 99,
       "title": "Filesystem Available Space",
@@ -5064,7 +5064,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 226
+        "y": 234
       },
       "id": 203,
       "title": "vLLM \u2014 ISL / OSL (Input & Output Sequence Length)",
@@ -5096,7 +5096,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 227
+        "y": 235
       },
       "id": 110,
       "title": "ISL Distribution (prompt tokens) \u2014 p50 / p95 / p99",
@@ -5159,7 +5159,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 227
+        "y": 235
       },
       "id": 111,
       "title": "OSL Distribution (generation tokens) \u2014 p50 / p95 / p99",
@@ -5219,7 +5219,7 @@
         "h": 4,
         "w": 6,
         "x": 0,
-        "y": 235
+        "y": 243
       },
       "id": 112,
       "title": "Average ISL (prompt tokens)",
@@ -5269,7 +5269,7 @@
         "h": 4,
         "w": 6,
         "x": 6,
-        "y": 235
+        "y": 243
       },
       "id": 113,
       "title": "Average OSL (generation tokens)",
@@ -5319,7 +5319,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 235
+        "y": 243
       },
       "id": 114,
       "title": "ISL p99 (prompt tokens)",
@@ -5369,7 +5369,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 235
+        "y": 243
       },
       "id": 115,
       "title": "OSL p99 (generation tokens)",
@@ -5422,7 +5422,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 239
+        "y": 247
       },
       "id": 116,
       "title": "Average ISL vs OSL over time",
@@ -5477,7 +5477,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 239
+        "y": 247
       },
       "id": 117,
       "title": "Request Rate & Total Tokens/s",
@@ -5665,7 +5665,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 305
+        "y": 313
       },
       "id": 400,
       "title": "LMCache Coordinator",
@@ -5720,7 +5720,7 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 306
+        "y": 314
       },
       "id": 401,
       "options": {
@@ -5776,7 +5776,7 @@
         "h": 4,
         "w": 4,
         "x": 4,
-        "y": 306
+        "y": 314
       },
       "id": 402,
       "options": {
@@ -5848,7 +5848,7 @@
         "h": 4,
         "w": 4,
         "x": 8,
-        "y": 306
+        "y": 314
       },
       "id": 403,
       "options": {
@@ -5904,7 +5904,7 @@
         "h": 4,
         "w": 6,
         "x": 12,
-        "y": 306
+        "y": 314
       },
       "id": 441,
       "options": {
@@ -5958,7 +5958,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 310
+        "y": 318
       },
       "id": 404,
       "options": {
@@ -6020,7 +6020,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 310
+        "y": 318
       },
       "id": 405,
       "options": {
@@ -6073,7 +6073,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 310
+        "y": 318
       },
       "id": 406,
       "options": {
@@ -6135,7 +6135,7 @@
         "h": 4,
         "w": 6,
         "x": 18,
-        "y": 306
+        "y": 314
       },
       "id": 407,
       "options": {
@@ -6167,7 +6167,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 318
+        "y": 326
       },
       "id": 408,
       "title": "LMCache \u2014 Adapter & Transport Health",
@@ -6261,7 +6261,7 @@
         "h": 6,
         "w": 8,
         "x": 0,
-        "y": 319
+        "y": 327
       },
       "id": 409,
       "options": {
@@ -6340,7 +6340,7 @@
         "h": 6,
         "w": 8,
         "x": 8,
-        "y": 319
+        "y": 327
       },
       "id": 410,
       "options": {
@@ -6417,7 +6417,7 @@
         "h": 6,
         "w": 8,
         "x": 16,
-        "y": 319
+        "y": 327
       },
       "id": 411,
       "options": {
@@ -6658,7 +6658,7 @@
       "id": 9920,
       "gridPos": {
         "x": 0,
-        "y": 325,
+        "y": 333,
         "w": 6,
         "h": 4
       },
@@ -6716,7 +6716,7 @@
       "id": 9921,
       "gridPos": {
         "x": 6,
-        "y": 325,
+        "y": 333,
         "w": 6,
         "h": 4
       },
@@ -6774,7 +6774,7 @@
       "id": 9922,
       "gridPos": {
         "x": 12,
-        "y": 325,
+        "y": 333,
         "w": 12,
         "h": 4
       },
@@ -6819,7 +6819,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 329
+        "y": 337
       },
       "id": 415,
       "title": "KV Block Residency (vLLM + LMCache L0)",
@@ -6851,7 +6851,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 330
+        "y": 338
       },
       "id": 416,
       "options": {
@@ -6932,7 +6932,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 330
+        "y": 338
       },
       "id": 417,
       "options": {
@@ -7013,7 +7013,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 330
+        "y": 338
       },
       "id": 418,
       "options": {
@@ -7095,7 +7095,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 338
+        "y": 346
       },
       "id": 419,
       "options": {
@@ -7160,7 +7160,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 338
+        "y": 346
       },
       "id": 420,
       "options": {
@@ -7192,7 +7192,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 346
+        "y": 354
       },
       "id": 421,
       "title": "Engine & Event Bus Health",
@@ -7242,7 +7242,7 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 347
+        "y": 355
       },
       "id": 422,
       "options": {
@@ -7284,7 +7284,7 @@
         "h": 4,
         "w": 6,
         "x": 4,
-        "y": 347
+        "y": 355
       },
       "id": 423,
       "options": {
@@ -7342,7 +7342,7 @@
         "h": 4,
         "w": 5,
         "x": 10,
-        "y": 347
+        "y": 355
       },
       "id": 424,
       "options": {
@@ -7396,7 +7396,7 @@
         "h": 4,
         "w": 5,
         "x": 15,
-        "y": 347
+        "y": 355
       },
       "id": 425,
       "options": {
@@ -7438,7 +7438,7 @@
         "h": 4,
         "w": 4,
         "x": 20,
-        "y": 347
+        "y": 355
       },
       "id": 426,
       "options": {
@@ -7470,7 +7470,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 351
+        "y": 359
       },
       "id": 427,
       "title": "GPU Activity (hsa-snoop)",
@@ -7496,7 +7496,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 352
+        "y": 360
       },
       "id": 428,
       "options": {
@@ -7561,7 +7561,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 352
+        "y": 360
       },
       "id": 429,
       "options": {
@@ -7666,7 +7666,7 @@
       "id": 9910,
       "gridPos": {
         "x": 0,
-        "y": 272,
+        "y": 280,
         "w": 12,
         "h": 8
       },
@@ -7723,7 +7723,7 @@
       "id": 9911,
       "gridPos": {
         "x": 12,
-        "y": 272,
+        "y": 280,
         "w": 12,
         "h": 8
       },
@@ -8059,7 +8059,7 @@
       "id": 9952,
       "gridPos": {
         "x": 0,
-        "y": 264,
+        "y": 272,
         "w": 12,
         "h": 8
       },
@@ -8123,7 +8123,7 @@
       "id": 9953,
       "gridPos": {
         "x": 12,
-        "y": 264,
+        "y": 272,
         "w": 12,
         "h": 8
       },
@@ -8178,7 +8178,7 @@
       "id": 9954,
       "gridPos": {
         "x": 0,
-        "y": 280,
+        "y": 288,
         "w": 24,
         "h": 8
       },
@@ -8245,7 +8245,7 @@
       "id": 9955,
       "gridPos": {
         "x": 0,
-        "y": 218,
+        "y": 226,
         "w": 8,
         "h": 8
       },
@@ -8309,7 +8309,7 @@
       "id": 9956,
       "gridPos": {
         "x": 8,
-        "y": 218,
+        "y": 226,
         "w": 8,
         "h": 8
       },
@@ -8373,7 +8373,7 @@
       "id": 9957,
       "gridPos": {
         "x": 16,
-        "y": 218,
+        "y": 226,
         "w": 8,
         "h": 8
       },
@@ -8659,7 +8659,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 360
+        "y": 368
       },
       "id": 436,
       "panels": [
@@ -8672,7 +8672,7 @@
             "h": 12,
             "w": 24,
             "x": 0,
-            "y": 361
+            "y": 369
           },
           "id": 434,
           "options": {
@@ -8703,6 +8703,111 @@
       ],
       "title": "Agent Conversations",
       "type": "row"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "Bytes LMCache moved between GPU KV and host memory divided by the time spent, per direction and phase (copy kernel vs. staging). The rate the VRAM tier actually achieves when it offloads or restores KV.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "drawStyle": "line",
+            "showPoints": "never"
+          },
+          "unit": "Bps"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 145
+      },
+      "id": 9982,
+      "title": "KV Copy Bandwidth (GPU \u2194 host, by direction / phase)",
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "interval": "30s",
+          "expr": "sum by (direction, phase) (increase(lmcache_mp_transfer_phase_bytes_total[$__rate_interval])) / (sum by (direction, phase) (increase(lmcache_mp_transfer_phase_elapsed_seconds_total[$__rate_interval])) > 0)",
+          "legendFormat": "{{direction}} {{phase}}"
+        }
+      ],
+      "type": "timeseries"
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "description": "L1\u2192L2 store chunks submitted minus completed per second (a sustained positive value means the L2 device is not keeping up), and the stores in flight now.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "lineWidth": 1,
+            "fillOpacity": 10,
+            "spanNulls": false,
+            "drawStyle": "line",
+            "showPoints": "never"
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 145
+      },
+      "id": 9983,
+      "title": "L2 Store Backlog",
+      "options": {
+        "tooltip": {
+          "mode": "multi"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "interval": "30s",
+          "expr": "(sum(rate(lmcache_mp_l2_store_submitted_objects_chunks_total[$__rate_interval])) or vector(0)) - (sum(rate(lmcache_mp_l2_store_completed_objects_chunks_total[$__rate_interval])) or vector(0))",
+          "legendFormat": "submitted - completed (chunks/s)"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "interval": "30s",
+          "expr": "sum(lmcache_mp_num_inflight_l2_stores) or vector(0)",
+          "legendFormat": "in flight (stores)"
+        }
+      ],
+      "type": "timeseries"
     }
   ],
   "refresh": "auto",
