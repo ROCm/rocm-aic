@@ -177,6 +177,14 @@ VLM_GPU_MEMORY_UTILIZATION  ?=
 VLM_MAX_MODEL_LEN           ?=
 VLM_MAX_NUM_BATCHED_TOKENS  ?=
 VLM_BLOCK_SIZE              ?=
+# vLLM v0.36 builds one RCCL communicator per process group (about seven),
+# even at a single rank, and each takes ~0.6 GiB of VRAM at the default
+# buffer size.  A single-rank communicator moves no data, so at TP=1 shrink
+# the buffers and get ~3 GiB back.  Empty leaves RCCL's default.
+VLM_NCCL_BUFFSIZE           ?= $(if $(filter-out 1,$(or $(TENSOR_PARALLEL_SIZE),1)),,1048576)
+ifneq ($(strip $(VLM_NCCL_BUFFSIZE)),)
+export NCCL_BUFFSIZE := $(VLM_NCCL_BUFFSIZE)
+endif
 # vllm-reset-test: health polls (5 s apart) before giving up, and how much of
 # the vLLM log to print when the container dies first.
 VLM_READY_RETRIES           ?= 60
@@ -583,6 +591,7 @@ list-vars:
 	    'VLM_MAX_MODEL_LEN' '$(call _or_compose_default,VLM_MAX_MODEL_LEN)' \
 	    'VLM_MAX_NUM_BATCHED_TOKENS' '$(call _or_compose_default,VLM_MAX_NUM_BATCHED_TOKENS)' \
 	    'VLM_BLOCK_SIZE' '$(call _or_compose_default,VLM_BLOCK_SIZE)' \
+	    'VLM_NCCL_BUFFSIZE' '$(or $(VLM_NCCL_BUFFSIZE),<RCCL default>)' \
 	    'VLM_READY_RETRIES' '$(VLM_READY_RETRIES) x 5 s' \
 	    'VLM_FAIL_LOG_LINES' '$(VLM_FAIL_LOG_LINES)'
 	@printf '\n$(_AIC_B)$(_AIC_X)LMCACHE$(_AIC_R)\n'

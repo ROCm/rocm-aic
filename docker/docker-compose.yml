@@ -616,6 +616,8 @@ services:
       # HIP IPC to the LMCache MP server -- otherwise register_kv_caches fails with
       # "invalid device pointer" (hipErrorInvalidDevicePointer) and the engine hangs.
       - PYTORCH_HIP_ALLOC_CONF=${PYTORCH_HIP_ALLOC_CONF:-expandable_segments:False}
+      # Passed through only when set; make sets it from VLM_NCCL_BUFFSIZE.
+      - NCCL_BUFFSIZE
       - PYTHONHASHSEED=0
       - PYTHONPYCACHEPREFIX=/pyc
       - TZ=${TZ:-America/Edmonton}

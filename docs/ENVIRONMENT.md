@@ -349,6 +349,7 @@ keeps equal to bake's.
 | `VLM_MAX_MODEL_LEN` | `32768`; `4096` (`vllm-emulator`) | `docker/docker-compose.yml` | `--max-model-len` |
 | `VLM_MAX_NUM_BATCHED_TOKENS` | `4096` | `docker/docker-compose.yml` | `--max-num-batched-tokens` |
 | `VLM_BLOCK_SIZE` | `64` | `docker/docker-compose.yml` | `--block-size`; match it to the model and connector cache geometry |
+| `VLM_NCCL_BUFFSIZE` | `$(if $(filter-out 1,$(or $(TENSOR_PARALLEL_SIZE),1)),,1048576)` | `Makefile` | `NCCL_BUFFSIZE` for vLLM's RCCL communicators. Defaults to 1 MiB at `TENSOR_PARALLEL_SIZE=1`, which saves ~3 GiB of VRAM; empty leaves the RCCL default |
 | `VLM_LOAD_FORMAT` | `fastsafetensors` | `docker/docker-compose.yml` | `--load-format`. `fastsafetensors` is CDNA-only; use `auto` on RDNA |
 | `VLM_ATTENTION_BACKEND` | `TRITON_ATTN` | `docker/docker-compose.yml` | `--attention-backend`. `TRITON_ATTN` is the one that supports KV connectors |
 | `VLM_KV_CACHE_DTYPE` | `auto` | `docker/docker-compose.yml` | `--kv-cache-dtype`. `auto` stores KV in the model dtype; `fp8` roughly doubles KV capacity where the arch has native `fp8`, but gave repeated-token glitches with Qwen2.5-3B on gfx1201 |

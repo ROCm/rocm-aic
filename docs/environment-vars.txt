@@ -220,6 +220,7 @@ VLM_GPU_MEMORY_UTILIZATION: `--gpu-memory-utilization`
 VLM_MAX_MODEL_LEN: `--max-model-len`
 VLM_MAX_NUM_BATCHED_TOKENS: `--max-num-batched-tokens`
 VLM_BLOCK_SIZE: `--block-size`; match it to the model and connector cache geometry
+VLM_NCCL_BUFFSIZE: `NCCL_BUFFSIZE` for vLLM's RCCL communicators. Defaults to 1 MiB at `TENSOR_PARALLEL_SIZE=1`, which saves ~3 GiB of VRAM; empty leaves the RCCL default
 VLM_LOAD_FORMAT: `--load-format`. `fastsafetensors` is CDNA-only; use `auto` on RDNA
 VLM_ATTENTION_BACKEND: `--attention-backend`. `TRITON_ATTN` is the one that supports KV connectors
 VLM_KV_CACHE_DTYPE: `--kv-cache-dtype`. `auto` stores KV in the model dtype; `fp8` roughly doubles KV capacity where the arch has native `fp8`, but gave repeated-token glitches with Qwen2.5-3B on gfx1201
