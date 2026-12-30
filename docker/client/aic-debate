@@ -14,7 +14,7 @@ import os
 import re
 import sys
 
-from openai import OpenAI
+from openai import BadRequestError, OpenAI
 
 DEFAULTS = [
     ("Proponent", "You argue FOR the motion."),
@@ -46,7 +46,8 @@ def parse():
     p.add_argument("--words", type=int, default=120, help="word limit asked of each turn")
     p.add_argument("--max-tokens", type=int, default=300, help="hard cap per turn")
     p.add_argument("--window", type=int, default=0,
-                   help="turns of transcript each speaker sees; 0 = all (default)")
+                   help="turns of transcript each speaker sees; 0 = all that fit "
+                        "the model's context (default)")
     p.add_argument("--temperature", type=float, default=0.8)
     a = p.parse_args()
     if a.persona:
@@ -96,9 +97,30 @@ def unlabel(text, names):
 class Transcript:
     def __init__(self, speakers, window):
         self.speakers, self.window, self.turns = speakers, window, []
+        # Turns dropped from the front because the prompt outgrew the context.
+        self.skip = 0
 
     def visible(self):
-        return self.turns[-self.window:] if self.window else self.turns
+        turns = self.turns[self.skip:]
+        return turns[-self.window:] if self.window else turns
+
+
+def too_long(err):
+    return "context length" in str(err) or "maximum context" in str(err)
+
+
+def open_stream(client, t, build, **kw):
+    """Start a turn, dropping the oldest turns while the prompt is too long."""
+    while True:
+        try:
+            return client.chat.completions.create(messages=build(), **kw)
+        except BadRequestError as err:
+            if not too_long(err) or t.skip >= len(t.turns):
+                raise
+            if t.skip == 0:
+                print("\n(aic-debate: transcript outgrew the model's context; "
+                      "dropping the oldest turns)", file=sys.stderr, flush=True)
+            t.skip += 1
 
 
 def main():
@@ -115,10 +137,11 @@ def main():
         for name, prompt in people:
             print(f"\n[{name}] ", end="", flush=True)
             reply, head = "", True
-            stream = client.chat.completions.create(
+            stream = open_stream(
+                client, t,
+                lambda: messages(name, prompt, a.topic, a.words, t),
                 model=model, stream=True, max_tokens=a.max_tokens,
-                temperature=a.temperature,
-                messages=messages(name, prompt, a.topic, a.words, t))
+                temperature=a.temperature)
             for chunk in stream:
                 if chunk.choices:
                     reply += chunk.choices[0].delta.content or ""
