@@ -134,7 +134,8 @@ x-lmcache-env: &lmcache-env
 # default, which other containers cannot reach.
 x-lmcache-command: &lmcache-command
   - |
-    # gRPC is LMCache's only request transport since v0.6.0 removed ZMQ; the
+    # gRPC is LMCache's only request transport (and the server default) since
+    # v0.6.0 removed ZMQ, so no --transport flag is passed; the
     # vLLM connector's lmcache.mp.host must use the grpc:// scheme.
     # Build coordinator flags once; empty when LMCACHE_COORDINATOR_URL is empty.
     # Out-of-image L2 adapter plugins: LMCache's `plugin` adapter type imports
@@ -169,7 +170,6 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport grpc \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -187,7 +187,6 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport grpc \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -211,7 +210,6 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport grpc \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -269,7 +267,6 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport grpc \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -292,7 +289,6 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport grpc \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -311,7 +307,6 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport grpc \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
