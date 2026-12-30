@@ -303,15 +303,15 @@ keeps equal to bake's.
 | `LMCACHE_L1_SIZE_GB` | `20` | `docker/docker-compose.yml` | L1 cap in GiB: DRAM in the standard mode, slab size in GDS mode |
 | `AIC_L2_BACKEND` | `nixl_posix_dynamic`; `nixl_posix` (`lmcache-emulator`); `nixl_posix` (`Makefile`, SPUR) | `docker/docker-compose.yml` | L2 backend: `nixl_posix_dynamic` (NIXL POSIX, one file per KV chunk, kept across restarts), `nixl_posix` (NIXL POSIX on a fixed pool of files), `nixl` (AIS NVMe plus POSIX NFS; does not start on ROCm 10.2, where hipFile takes GPU memory only), `local_disk` (LMCache's own disk backend through a mounted config) or `none`. `nixl_posix` is the SPUR and emulation default |
 | `AIC_NIXL_BACKEND` | `AIS` | `docker/docker-compose.yml` | NIXL plugin of the `nixl` backend: `AIS` (hipFile, P2PDMA) or `POSIX` |
-| `AIC_NIXL_USE_DIRECT_IO` | `true` | `docker/docker-compose.yml` | `O_DIRECT` for the AIS NVMe pool. The POSIX plugin always uses buffered I/O |
+| `AIC_NIXL_USE_DIRECT_IO` | `true` | `docker/docker-compose.yml` | `O_DIRECT` for the AIS NVMe pool. The `nixl` backend's NFS pool always uses buffered I/O |
 | `LMCACHE_NVME_POOL` | `4096` | `docker/docker-compose.yml` | NIXL pool slots of the NVMe adapter |
 | `LMCACHE_NVME_SLOT_SIZE` | `268435456` | `docker/docker-compose.yml` | File size per NVMe pool slot, bytes (256 MiB) |
 | `LMCACHE_NFS_POOL` | `1024` | `docker/docker-compose.yml` | NIXL pool slots of the NFS adapter |
 | `LMCACHE_NIXL_POSIX_SLOT_SIZE` | `16777216` | `docker/docker-compose.yml` | Size of each POSIX pool file, bytes (16 MiB). L2 capacity is pool x this size; a multiple of 4 KiB |
 | `LMCACHE_NIXL_POSIX_POOL` | `32768` | `docker/docker-compose.yml` | Pool slots of the POSIX backend |
-| `LMCACHE_NIXL_POSIX_DIRECT_IO` | `false` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix`. Buffered I/O (the default) lets the host page cache absorb L2 traffic, which flatters L2 read figures on a node with spare RAM; `true` measures the device |
+| `LMCACHE_NIXL_POSIX_DIRECT_IO` | `true` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix` (default `true`), so L2 figures measure the device. `false` lets the host page cache absorb L2 traffic, which flatters L2 reads on a node with spare RAM |
 | `LMCACHE_NIXL_DYNAMIC_MAX_GB` | `100` | `docker/docker-compose.yml` | Cap in GiB on the `nixl_posix_dynamic` directory. Files earlier runs left there count against it: at start they are kept if they are at most half the cap, deleted otherwise, and the server may write the remainder |
-| `LMCACHE_NIXL_DYNAMIC_DIRECT_IO` | `false` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix_dynamic`, as `LMCACHE_NIXL_POSIX_DIRECT_IO` is for the static pool |
+| `LMCACHE_NIXL_DYNAMIC_DIRECT_IO` | `true` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix_dynamic`, as `LMCACHE_NIXL_POSIX_DIRECT_IO` is for the static pool |
 | `LMCACHE_L2_EVICTION_WATERMARK` | (unset) | `docker/docker-compose.yml` | Fraction of L2 capacity that triggers eviction, e.g. `0.85`. Unset means no L2 eviction: a full L2 keeps the oldest data and fails every later store. Applies to both NIXL adapters |
 | `LMCACHE_L2_EVICTION_POLICY` | (unset) | `docker/docker-compose.yml` | L2 eviction policy when the watermark is set |
 | `LMCACHE_L2_EVICTION_RATIO` | (unset) | `docker/docker-compose.yml` | Fraction of L2 dropped each time the watermark is crossed |
@@ -522,7 +522,7 @@ These name them instead; nothing sets them by default.
 | `AIC_LOCAL_CPU` | `false` | `.slurm/run-cliff.sbatch` | `true` puts an LMCache DRAM L1 in front of the NVMe L2 in the `nvme` arm |
 | `LMCACHE_MAX_LOCAL_CPU_SIZE` | `40` | `.slurm/run-cliff.sbatch` | Size of that DRAM L1, GB |
 | `AIC_LOCAL_DISK_SIZE_GB` | `320` | `.slurm/run-cliff.sbatch` | `local_disk` backend: maximum disk size, GB |
-| `AIC_L2_ODIRECT` | `false` | `.slurm/run-cliff.sbatch` | `local_disk` backend: `true` uses `O_DIRECT`, `false` goes through the page cache |
+| `AIC_L2_ODIRECT` | `true` | `.slurm/run-cliff.sbatch` | `local_disk` backend: `true` (the default) uses `O_DIRECT`, `false` goes through the page cache |
 | `AIC_KV_LOAD_FAILURE_POLICY` | (empty) | `.slurm/run-cliff.sbatch` | vLLM `kv_load_failure_policy` for the connector arms: `recompute` or `fail`. Empty leaves vLLM's default |
 | `POST_WARMUP_SLEEP_S` | `10` | `.slurm/run-cliff.sbatch` | Seconds to wait after each warm-up wave so asynchronous L2 writes land before the timed iterations |
 | `AIC_CLIFF_WARMUP_WAVES` | `2` | `.slurm/run-cliff.sbatch` | Warm-up waves per concurrency level |

@@ -184,13 +184,13 @@ LMCACHE_PORT: gRPC request port of the LMCache MP server
 LMCACHE_L1_SIZE_GB: L1 cap in GiB: DRAM in the standard mode, slab size in GDS mode
 AIC_L2_BACKEND: L2 backend: `nixl_posix_dynamic` (NIXL POSIX, one file per KV chunk, kept across restarts), `nixl_posix` (NIXL POSIX on a fixed pool of files), `nixl` (AIS NVMe plus POSIX NFS; does not start on ROCm 10.2, where hipFile takes GPU memory only), `local_disk` (LMCache's own disk backend through a mounted config) or `none`. `nixl_posix` is the SPUR and emulation default
 AIC_NIXL_BACKEND: NIXL plugin of the `nixl` backend: `AIS` (hipFile, P2PDMA) or `POSIX`
-AIC_NIXL_USE_DIRECT_IO: `O_DIRECT` for the AIS NVMe pool. The POSIX plugin always uses buffered I/O
+AIC_NIXL_USE_DIRECT_IO: `O_DIRECT` for the AIS NVMe pool. The `nixl` backend's NFS pool always uses buffered I/O
 LMCACHE_NVME_POOL: NIXL pool slots of the NVMe adapter
 LMCACHE_NVME_SLOT_SIZE: File size per NVMe pool slot, bytes (256 MiB)
 LMCACHE_NFS_POOL: NIXL pool slots of the NFS adapter
 LMCACHE_NIXL_POSIX_SLOT_SIZE: Size of each POSIX pool file, bytes (16 MiB). L2 capacity is pool x this size; a multiple of 4 KiB
 LMCACHE_NIXL_POSIX_POOL: Pool slots of the POSIX backend
-LMCACHE_NIXL_POSIX_DIRECT_IO: `O_DIRECT` for `nixl_posix`. Buffered I/O (the default) lets the host page cache absorb L2 traffic, which flatters L2 read figures on a node with spare RAM; `true` measures the device
+LMCACHE_NIXL_POSIX_DIRECT_IO: `O_DIRECT` for `nixl_posix` (default `true`), so L2 figures measure the device. `false` lets the host page cache absorb L2 traffic, which flatters L2 reads on a node with spare RAM
 LMCACHE_NIXL_DYNAMIC_MAX_GB: Cap in GiB on the `nixl_posix_dynamic` directory. Files earlier runs left there count against it: at start they are kept if they are at most half the cap, deleted otherwise, and the server may write the remainder
 LMCACHE_NIXL_DYNAMIC_DIRECT_IO: `O_DIRECT` for `nixl_posix_dynamic`, as `LMCACHE_NIXL_POSIX_DIRECT_IO` is for the static pool
 LMCACHE_L2_EVICTION_WATERMARK: Fraction of L2 capacity that triggers eviction, e.g. `0.85`. Unset means no L2 eviction: a full L2 keeps the oldest data and fails every later store. Applies to both NIXL adapters
@@ -346,7 +346,7 @@ AIC_LOCAL_ROOT: Node-local root of the tier directories when `NVME_DATA`, `NFS_D
 AIC_LOCAL_CPU: `true` puts an LMCache DRAM L1 in front of the NVMe L2 in the `nvme` arm
 LMCACHE_MAX_LOCAL_CPU_SIZE: Size of that DRAM L1, GB
 AIC_LOCAL_DISK_SIZE_GB: `local_disk` backend: maximum disk size, GB
-AIC_L2_ODIRECT: `local_disk` backend: `true` uses `O_DIRECT`, `false` goes through the page cache
+AIC_L2_ODIRECT: `local_disk` backend: `true` (the default) uses `O_DIRECT`, `false` goes through the page cache
 AIC_KV_LOAD_FAILURE_POLICY: vLLM `kv_load_failure_policy` for the connector arms: `recompute` or `fail`. Empty leaves vLLM's default
 POST_WARMUP_SLEEP_S: Seconds to wait after each warm-up wave so asynchronous L2 writes land before the timed iterations
 AIC_CLIFF_WARMUP_WAVES: Warm-up waves per concurrency level

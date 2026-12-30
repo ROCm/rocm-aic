@@ -220,7 +220,7 @@ x-lmcache-command: &lmcache-command
         --l2-adapter "$$LMCACHE_L2_ADAPTER_JSON" \
         $$_COORD_FLAGS
     elif [ "$$AIC_L2_BACKEND" = "nixl_posix_dynamic" ]; then
-      # nixl_store_dynamic POSIX: same POSIX/buffered-IO path as nixl_posix but
+      # nixl_store_dynamic POSIX: same POSIX path (and O_DIRECT default) as nixl_posix but
       # uses the dynamic-file adapter (one file per KV chunk, atomic rename on
       # store completion).  On restart, existing files are rediscovered lazily on
       # the first lookup miss — L2 blocks survive lmcache server restarts without
@@ -274,13 +274,14 @@ x-lmcache-command: &lmcache-command
         --l2-prefetch-max-in-flight "$$LMCACHE_L2_PREFETCH_MAX_IN_FLIGHT" \
         --worker-reap-timeout-seconds "$$LMCACHE_WORKER_REAP_TIMEOUT" \
         --prometheus-port 9091 \
-        --l2-adapter "{\"type\":\"nixl_store_dynamic\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"${LMCACHE_NIXL_DYNAMIC_DIRECT_IO:-false}\",\"max_capacity_gb\":\"$$_l2_budget\"}$$_L2_EVICT}" \
+        --l2-adapter "{\"type\":\"nixl_store_dynamic\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"${LMCACHE_NIXL_DYNAMIC_DIRECT_IO:-true}\",\"max_capacity_gb\":\"$$_l2_budget\"}$$_L2_EVICT}" \
         $$_COORD_FLAGS
     elif [ "$$AIC_NIXL_BACKEND" = "POSIX" ] || [ "$$AIC_L2_BACKEND" = "nixl_posix" ]; then
       # NIXL first-class POSIX plugin (cpu staging buffer, no hipFileBufRegister).
       # Use for nodes where GPUDirect P2PDMA is unavailable (e.g. XFS LVM, or a
       # CPU-only emulation node with no /dev/kfd at all).
-      # No NFS L2b — single POSIX NVMe L2 with buffered I/O.
+      # No NFS L2b — single POSIX NVMe L2, O_DIRECT unless
+      # LMCACHE_NIXL_POSIX_DIRECT_IO=false.
       # LMCACHE_NIXL_POSIX_SLOT_SIZE is the size of each pool file.  The adapter
       # pages every file at the L1 alignment and a chunk may span files, so
       # pool x slot size is the L2 capacity (32768 x 16 MiB = 512 GiB), not a
@@ -296,7 +297,7 @@ x-lmcache-command: &lmcache-command
         --l2-prefetch-max-in-flight "$$LMCACHE_L2_PREFETCH_MAX_IN_FLIGHT" \
         --worker-reap-timeout-seconds "$$LMCACHE_WORKER_REAP_TIMEOUT" \
         --prometheus-port 9091 \
-        --l2-adapter "{\"type\":\"nixl_store\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"${LMCACHE_NIXL_POSIX_DIRECT_IO:-false}\",\"file_size\":\"$$LMCACHE_NIXL_POSIX_SLOT_SIZE\"},\"pool_size\":$$LMCACHE_NIXL_POSIX_POOL$$_L2_EVICT}" \
+        --l2-adapter "{\"type\":\"nixl_store\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"${LMCACHE_NIXL_POSIX_DIRECT_IO:-true}\",\"file_size\":\"$$LMCACHE_NIXL_POSIX_SLOT_SIZE\"},\"pool_size\":$$LMCACHE_NIXL_POSIX_POOL$$_L2_EVICT}" \
         $$_COORD_FLAGS
     else
       # nixl AIS NVMe L2a + POSIX NFS L2b.  Both are file-based nixl_store
