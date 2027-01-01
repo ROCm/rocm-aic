@@ -1,6 +1,6 @@
 # AIC Prometheus Metrics Reference
 
-**Generated:** 2026-12-31 09:23 UTC · **Total metrics:** 548 · **SHA:** `e7088b1`
+**Generated:** 2027-01-01 09:21 UTC · **Total metrics:** 549 · **SHA:** `e7088b1`
 
 ## Component Versions
 
@@ -20,15 +20,15 @@
 
 | Container | Image | Status |
 |-----------|-------|--------|
-| `aic-488702-amdgpu-exporter` | `rocm/device-metrics-exporter:v1.5.2` | Up About a minute |
-| `aic-488702-vllm-gpu0` | `aic-vllm:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
-| `aic-488702-lmcache` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
-| `aic-488702-alloy` | `grafana/alloy:v1.8.3` | Up About a minute |
-| `aic-488702-lmcache-coordinator` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
-| `aic-488702-loki` | `grafana/loki:3.5.0` | Up About a minute |
-| `aic-488702-prometheus` | `prom/prometheus:v3.14.0` | Up About a minute |
-| `aic-488702-client` | `aic-client:0.1.0` | Up About a minute |
-| `aic-488702-grafana` | `grafana/grafana:13.2.2` | Up About a minute |
+| `aic-491302-amdgpu-exporter` | `rocm/device-metrics-exporter:v1.5.2` | Up About a minute |
+| `aic-491302-vllm-gpu3` | `aic-vllm:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-491302-lmcache` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-491302-alloy` | `grafana/alloy:v1.8.3` | Up About a minute |
+| `aic-491302-lmcache-coordinator` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-491302-prometheus` | `prom/prometheus:v3.14.0` | Up About a minute |
+| `aic-491302-loki` | `grafana/loki:3.5.0` | Up About a minute |
+| `aic-491302-grafana` | `grafana/grafana:13.2.2` | Up About a minute |
+| `aic-491302-client` | `aic-client:0.1.0` | Up About a minute |
 
 ## Metrics Sources
 
@@ -36,7 +36,7 @@
 - [lmcache](#lmcache) — 26 metrics
 - [nixl](#nixl) — 22 metrics
 - [lmcache_coordinator](#lmcache-coordinator) — 9 metrics
-- [amdgpu_exporter](#amdgpu-exporter) — 131 metrics
+- [amdgpu_exporter](#amdgpu-exporter) — 132 metrics
 - [prometheus](#prometheus) — 263 metrics
 
 ## vllm
@@ -217,6 +217,7 @@
 
 | Metric | Type | Description |
 |--------|------|-------------|
+| `gpu_afid_errors` | gauge | Last Occurred RAS Event associated AMD Field Identifier list |
 | `gpu_clock` | gauge | List of current GPU clock frequencies in MHz |
 | `gpu_ecc_correct_athub` | gauge | Correctable error count in ATHUB block |
 | `gpu_ecc_correct_bif` | gauge | Correctable error count in BIF block |
