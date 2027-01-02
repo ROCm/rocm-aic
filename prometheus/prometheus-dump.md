@@ -1,6 +1,6 @@
 # AIC Prometheus Metrics Reference
 
-**Generated:** 2027-01-01 09:21 UTC · **Total metrics:** 549 · **SHA:** `e7088b1`
+**Generated:** 2027-01-02 10:12 UTC · **Total metrics:** 558 · **SHA:** `7fa98b9`
 
 ## Component Versions
 
@@ -8,11 +8,11 @@
 |-----------|---------|
 | version | `0.1.0` |
 | rocm | `10.2.0` |
-| vllm | `v0.35.0` |
+| vllm | `v0.36.0` |
 | llm-emu | `b71c602` |
-| aiter | `v0.1.32` |
+| aiter | `v0.1.34` |
 | flash-attention | `4a948e9c` |
-| lmcache | `v0.5.9` |
+| lmcache | `v0.6.0` |
 | nixl | `v1.6.0` |
 | hipfile | `rocm-10.2.0` |
 
@@ -20,24 +20,24 @@
 
 | Container | Image | Status |
 |-----------|-------|--------|
-| `aic-491302-amdgpu-exporter` | `rocm/device-metrics-exporter:v1.5.2` | Up About a minute |
-| `aic-491302-vllm-gpu3` | `aic-vllm:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
-| `aic-491302-lmcache` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
-| `aic-491302-alloy` | `grafana/alloy:v1.8.3` | Up About a minute |
-| `aic-491302-lmcache-coordinator` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.35.0-aiter0.1.32-fa4a948e9c-lmcache0.5.9-nixl1.6.0` | Up About a minute (healthy) |
-| `aic-491302-prometheus` | `prom/prometheus:v3.14.0` | Up About a minute |
-| `aic-491302-loki` | `grafana/loki:3.5.0` | Up About a minute |
-| `aic-491302-grafana` | `grafana/grafana:13.2.2` | Up About a minute |
-| `aic-491302-client` | `aic-client:0.1.0` | Up About a minute |
+| `aic-493783-amdgpu-exporter` | `rocm/device-metrics-exporter:v1.5.4` | Up About a minute |
+| `aic-493783-vllm-gpu6` | `aic-vllm:0.1.0-rocm10.2.0-pytorch2.16-vllm0.36.0-aiter0.1.34-fa4a948e9c-lmcache0.6.0-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-493783-lmcache` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.36.0-aiter0.1.34-fa4a948e9c-lmcache0.6.0-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-493783-alloy` | `grafana/alloy:v1.23.0` | Up About a minute |
+| `aic-493783-prometheus` | `prom/prometheus:v3.17.0` | Up About a minute |
+| `aic-493783-lmcache-coordinator` | `aic-lmcache:0.1.0-rocm10.2.0-pytorch2.16-vllm0.36.0-aiter0.1.34-fa4a948e9c-lmcache0.6.0-nixl1.6.0` | Up About a minute (healthy) |
+| `aic-493783-client` | `aic-client:0.1.0` | Up About a minute |
+| `aic-493783-loki` | `grafana/loki:3.7.11` | Up About a minute |
+| `aic-493783-grafana` | `grafana/grafana:13.4.1` | Up About a minute |
 
 ## Metrics Sources
 
-- [vllm](#vllm) — 97 metrics
-- [lmcache](#lmcache) — 26 metrics
+- [vllm](#vllm) — 99 metrics
+- [lmcache](#lmcache) — 29 metrics
 - [nixl](#nixl) — 22 metrics
 - [lmcache_coordinator](#lmcache-coordinator) — 9 metrics
-- [amdgpu_exporter](#amdgpu-exporter) — 132 metrics
-- [prometheus](#prometheus) — 263 metrics
+- [amdgpu_exporter](#amdgpu-exporter) — 131 metrics
+- [prometheus](#prometheus) — 268 metrics
 
 ## vllm
 
@@ -134,6 +134,8 @@
 | `vllm:request_prompt_tokens_created` | gauge | Number of prefill tokens processed. |
 | `vllm:request_queue_time_seconds` | histogram | Histogram of time spent in WAITING phase for request. |
 | `vllm:request_queue_time_seconds_created` | gauge | Histogram of time spent in WAITING phase for request. |
+| `vllm:request_render_duration_seconds` | histogram | Time spent rendering a request, including chat templating, tokenization, and multimodal preprocessing. |
+| `vllm:request_render_duration_seconds_created` | gauge | Time spent rendering a request, including chat templating, tokenization, and multimodal preprocessing. |
 | `vllm:request_success_created` | gauge | Count of successfully processed requests. |
 | `vllm:request_success_total` | counter | Count of successfully processed requests. |
 | `vllm:request_time_per_output_token_seconds` | histogram | Histogram of time_per_output_token_seconds per request. |
@@ -147,6 +149,8 @@
 |--------|------|-------------|
 | `grpc_server_call_duration_seconds` | histogram | End-to-end time taken to complete a call from server transport's perspective |
 | `grpc_server_call_started_total` | counter | Number of server calls started |
+| `http_server_active_requests` | gauge | Number of active HTTP server requests. |
+| `http_server_request_duration_seconds` | histogram | Duration of HTTP server requests. |
 | `lmcache_mp_active_p2p_lookup_jobs` | gauge | Number of active P2P lookup jobs |
 | `lmcache_mp_active_prefetch_jobs` | gauge | Number of active prefetch jobs |
 | `lmcache_mp_event_bus_drain_lag_seconds` | gauge | Seconds since the oldest queued event was published; 0.0 when empty.  Rising values mean the drain thread is falling behind. |
@@ -155,6 +159,7 @@
 | `lmcache_mp_kv_events_log_depth` | gauge | Cache-event records retained for subscribers and reconnects. |
 | `lmcache_mp_l1_eviction_loop_ticks_total` | counter | L1 eviction-loop iterations (every cycle) |
 | `lmcache_mp_l1_memory_usage_bytes` | gauge | Bytes currently held in L1 cache |
+| `lmcache_mp_l1_quarantined_bytes` | gauge | Bytes held by quarantined L1 staging objects withheld from the allocator until close |
 | `lmcache_mp_l1_staging_bytes` | gauge | Bytes held by L1 staging objects (write-reserved, not admitted) |
 | `lmcache_mp_l1_usage_ratio` | gauge | L1 used/total ratio (0.0–1.0) |
 | `lmcache_mp_l2_prefetch_adapters` | gauge | Count of L2 adapters attached to the prefetch controller, tagged by ``state`` (active or draining). |
@@ -217,7 +222,6 @@
 
 | Metric | Type | Description |
 |--------|------|-------------|
-| `gpu_afid_errors` | gauge | Last Occurred RAS Event associated AMD Field Identifier list |
 | `gpu_clock` | gauge | List of current GPU clock frequencies in MHz |
 | `gpu_ecc_correct_athub` | gauge | Correctable error count in ATHUB block |
 | `gpu_ecc_correct_bif` | gauge | Correctable error count in BIF block |
@@ -455,6 +459,7 @@
 | `prometheus_notifications_alertmanagers_discovered` | gauge | The number of alertmanagers discovered and active. |
 | `prometheus_notifications_queue_capacity` | gauge | The capacity of the alert notifications queue. |
 | `prometheus_ready` | gauge | Whether Prometheus startup was fully completed and the server is ready for normal operation. |
+| `prometheus_remote_read_handler_gate_wait_duration_seconds` | histogram | How long a remote read request spent waiting for the concurrency gate, including requests canceled while waiting. |
 | `prometheus_remote_read_handler_queries` | gauge | The current number of remote read queries that are either in execution or queued on the handler. |
 | `prometheus_remote_storage_exemplars_in_total` | counter | Exemplars in to remote storage, compare to exemplars out for queue managers. Deprecated, check prometheus_wal_watcher_records_read_total and prometheus_remote_storage_exemplars_dropped_total |
 | `prometheus_remote_storage_highest_timestamp_in_seconds` | gauge | Highest timestamp that has come into the remote storage via the Appender interface, in seconds since epoch. Initialized to 0 when no data has been received yet. Deprecated, check prometheus_remote_storage_queue_highest_timestamp_seconds which is more accurate. |
@@ -545,6 +550,7 @@
 | `prometheus_tsdb_compactions_total` | counter | Total number of compactions that were executed for the partition. |
 | `prometheus_tsdb_compactions_triggered_total` | counter | Total number of triggered compactions for the partition. |
 | `prometheus_tsdb_data_replay_duration_seconds` | gauge | Time taken to replay the data on disk. |
+| `prometheus_tsdb_duplicate_samples_total` | counter | Total number of samples rejected at Append or dropped at Commit because the series already had a sample at the same timestamp. |
 | `prometheus_tsdb_exemplar_exemplars_appended_total` | counter | Total number of appended exemplars. |
 | `prometheus_tsdb_exemplar_exemplars_in_storage` | gauge | Number of exemplars currently in circular storage. |
 | `prometheus_tsdb_exemplar_last_exemplars_timestamp_seconds` | gauge | The timestamp of the oldest exemplar stored in circular storage. Useful to check for what timerange the current exemplar buffer limit allows. This usually means the last timestampfor all exemplars for a typical setup. This is not true though if one of the series timestamp is in future compared to rest series. |
@@ -552,6 +558,8 @@
 | `prometheus_tsdb_exemplar_out_of_order_exemplars_total` | counter | Total number of out of order exemplar ingestion failed attempts. |
 | `prometheus_tsdb_exemplar_series_with_exemplars_in_storage` | gauge | Number of series with exemplars currently in circular storage. |
 | `prometheus_tsdb_head_active_appenders` | gauge | Number of currently active appender transactions |
+| `prometheus_tsdb_head_appenders_created_total` | counter | Total number of appender transactions created. |
+| `prometheus_tsdb_head_chunk_reads_of_removed_series_total` | counter | Total number of chunks that queries tried to read from the head after their series or chunks were evicted. The chunks are skipped because their samples are available from blocks. |
 | `prometheus_tsdb_head_chunks` | gauge | Total number of chunks in the head block. |
 | `prometheus_tsdb_head_chunks_created_total` | counter | Total number of chunks created in the head |
 | `prometheus_tsdb_head_chunks_removed_total` | counter | Total number of chunks removed in the head |
@@ -568,6 +576,7 @@
 | `prometheus_tsdb_head_series` | gauge | Total number of series in the head block. |
 | `prometheus_tsdb_head_series_created_total` | counter | Total number of series created in the head |
 | `prometheus_tsdb_head_series_not_found_total` | counter | Total number of requests for series that were not found. |
+| `prometheus_tsdb_head_series_pending_commit_underflow_total` | counter | Total number of attempts to release a pending-sample reservation when none was held. |
 | `prometheus_tsdb_head_series_removed_total` | counter | Total number of series removed in the head |
 | `prometheus_tsdb_head_stale_series` | gauge | Total number of stale series in the head block. |
 | `prometheus_tsdb_head_truncations_failed_total` | counter | Total number of head truncations that failed. |
