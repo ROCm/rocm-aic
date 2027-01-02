@@ -177,6 +177,14 @@ VLM_GPU_MEMORY_UTILIZATION  ?=
 VLM_MAX_MODEL_LEN           ?=
 VLM_MAX_NUM_BATCHED_TOKENS  ?=
 VLM_BLOCK_SIZE              ?=
+# vLLM v0.36 builds one RCCL communicator per process group (about seven),
+# even at a single rank, and each takes ~0.6 GiB of VRAM at the default
+# buffer size.  A single-rank communicator moves no data, so at TP=1 shrink
+# the buffers and get ~3 GiB back.  Empty leaves RCCL's default.
+VLM_NCCL_BUFFSIZE           ?= $(if $(filter-out 1,$(or $(TENSOR_PARALLEL_SIZE),1)),,1048576)
+ifneq ($(strip $(VLM_NCCL_BUFFSIZE)),)
+export NCCL_BUFFSIZE := $(VLM_NCCL_BUFFSIZE)
+endif
 # vllm-reset-test: health polls (5 s apart) before giving up, and how much of
 # the vLLM log to print when the container dies first.
 VLM_READY_RETRIES           ?= 60
@@ -293,12 +301,7 @@ LMCACHE_LAZY_OFFLOAD_MAX_DEFERRAL ?= 30.0
 # the drain runs: raise them if the offload ledger reports dropped_evicted.
 LMCACHE_LAZY_OFFLOAD_HORIZON_STEPS ?= 2.5
 LMCACHE_LAZY_OFFLOAD_MAX_DRAIN_PER_STEP ?= 64
-# The connector picks its client from the URL scheme, and it has to be the
-# transport the server was started with: LMCACHE_TRANSPORT, compose's default
-# when unset.  grpc:// for grpc, tcp:// for the deprecated zmq.
-_MP_TRANSPORT := $(or $(LMCACHE_TRANSPORT),$(shell "$(REPO_ROOT)/docker/scripts/aic-compose-default.sh" LMCACHE_TRANSPORT 2>/dev/null))
-_MP_SCHEME    := $(if $(filter zmq,$(_MP_TRANSPORT)),tcp,grpc)
-_MP_CONNECTOR_JSON := {"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"$(_MP_SCHEME)://localhost","lmcache.mp.port":$(LMCACHE_PORT),"lmcache.mp.use_vmm_api":$(LMCACHE_USE_VMM_API),"lmcache.mp.lazy_offload":$(LMCACHE_LAZY_OFFLOAD),"lmcache.mp.lazy_offload_policy":"EVICTION_AWARE","lmcache.mp.lazy_offload_max_deferral_seconds":$(LMCACHE_LAZY_OFFLOAD_MAX_DEFERRAL),"lmcache.mp.lazy_offload_horizon_steps":$(LMCACHE_LAZY_OFFLOAD_HORIZON_STEPS),"lmcache.mp.lazy_offload_max_drain_per_step":$(LMCACHE_LAZY_OFFLOAD_MAX_DRAIN_PER_STEP),"lmcache.mp.save_decode_cache":true}}
+_MP_CONNECTOR_JSON := {"kv_connector":"LMCacheMPConnector","kv_role":"kv_both","kv_connector_extra_config":{"lmcache.mp.host":"grpc://localhost","lmcache.mp.port":$(LMCACHE_PORT),"lmcache.mp.use_vmm_api":$(LMCACHE_USE_VMM_API),"lmcache.mp.lazy_offload":$(LMCACHE_LAZY_OFFLOAD),"lmcache.mp.lazy_offload_policy":"EVICTION_AWARE","lmcache.mp.lazy_offload_max_deferral_seconds":$(LMCACHE_LAZY_OFFLOAD_MAX_DEFERRAL),"lmcache.mp.lazy_offload_horizon_steps":$(LMCACHE_LAZY_OFFLOAD_HORIZON_STEPS),"lmcache.mp.lazy_offload_max_drain_per_step":$(LMCACHE_LAZY_OFFLOAD_MAX_DRAIN_PER_STEP),"lmcache.mp.save_decode_cache":true}}
 KV_TRANSFER_ARG    ?= --kv-transfer-config '$(_MP_CONNECTOR_JSON)'
 export KV_TRANSFER_ARG
 
@@ -459,6 +462,8 @@ help:
 	    'make client-build' 'Build the aic-client image (every benchmark client, aic-bench)' \
 	    'make bench-list' 'List the aic-bench subcommands' \
 	    'make bench BENCH=<subcommand>' 'Run aic-bench <subcommand> with BENCH_ARGS in aic-client' \
+	    'make chat' 'Chat with the running vLLM (llm chat in aic-client; CHAT_ARGS)' \
+	    'make debate DEBATE_TOPIC=...' 'Personas debate a motion on the running vLLM (DEBATE_ARGS)' \
 	    'make vllm-reset-test' 'Verify LMCache L1+L2 KV retrieval end-to-end' \
 	    'make cliff' 'Run KV-cache cliff benchmark, write CSV to BENCH_LOGDIR/results/' \
 	    'make plot' 'Generate cliff PNG charts from BENCH_LOGDIR/results/ CSVs' \
@@ -588,13 +593,13 @@ list-vars:
 	    'VLM_MAX_MODEL_LEN' '$(call _or_compose_default,VLM_MAX_MODEL_LEN)' \
 	    'VLM_MAX_NUM_BATCHED_TOKENS' '$(call _or_compose_default,VLM_MAX_NUM_BATCHED_TOKENS)' \
 	    'VLM_BLOCK_SIZE' '$(call _or_compose_default,VLM_BLOCK_SIZE)' \
+	    'VLM_NCCL_BUFFSIZE' '$(or $(VLM_NCCL_BUFFSIZE),<RCCL default>)' \
 	    'VLM_READY_RETRIES' '$(VLM_READY_RETRIES) x 5 s' \
 	    'VLM_FAIL_LOG_LINES' '$(VLM_FAIL_LOG_LINES)'
 	@printf '\n$(_AIC_B)$(_AIC_X)LMCACHE$(_AIC_R)\n'
 	@printf '  $(_AIC_G)%-38s$(_AIC_R) %s\n' \
 	    'LMCACHE_REF' '$(LMCACHE_REF)' \
 	    'LMCACHE_PORT' '$(LMCACHE_PORT)' \
-	    'LMCACHE_TRANSPORT' '$(call _or_compose_default,LMCACHE_TRANSPORT)' \
 	    'LMCACHE_L1_SIZE_GB' '$(call _or_compose_default,LMCACHE_L1_SIZE_GB) GiB' \
 	    'LMCACHE_MAX_GPU_WORKERS' '$(call _or_compose_default,LMCACHE_MAX_GPU_WORKERS)' \
 	    'LMCACHE_NVME_POOL' '$(call _or_compose_default,LMCACHE_NVME_POOL)' \
@@ -607,6 +612,7 @@ list-vars:
 	    'AIPERF_VERSION' '$(or $(AIPERF_VERSION),<bake default>)' \
 	    'AGENTX_HARNESS_VERSION' '$(or $(AGENTX_HARNESS_VERSION),<bake default>)' \
 	    'AGENT_KV_REF' '$(or $(AGENT_KV_REF),<bake default>)' \
+	    'LLM_CLI_VERSION' '$(or $(LLM_CLI_VERSION),<bake default>)' \
 	    'BENCH' '$(BENCH)' \
 	    'BENCH_ARGS' '$(or $(BENCH_ARGS),<none>)' \
 	    'AGENT_SIMPLE_ARGS' '$(AGENT_SIMPLE_ARGS)'

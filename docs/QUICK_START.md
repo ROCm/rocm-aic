@@ -41,9 +41,8 @@ command, e.g. `make up AIC_STACK=aic-mine` and later `make down
 AIC_STACK=aic-mine`; `make up` refuses a name another checkout's stack is
 already using.
 
-vLLM sends its requests to the LMCache server over gRPC. `make up
-LMCACHE_TRANSPORT=zmq` moves both ends back to ZMQ, which LMCache v0.5.9
-deprecates and a later release removes.
+vLLM sends its requests to the LMCache server over gRPC, LMCache's only
+request transport since v0.6.0.
 
 The default NVMe tier is ordinary file I/O through NIXL's POSIX plugin: one
 file per KV chunk under `NVME_DATA`, kept when the stack stops and found again
@@ -99,6 +98,11 @@ Results land in `logs/manual/results/`, one CSV per run. `BENCH_CONCUR` sets the
 concurrency levels to sweep. The same `aic-client` container runs the other
 benchmarks: `make bench-list` lists them, and
 [`benchmarks/README.md`](../benchmarks/README.md) describes them.
+
+To chat with the served model, `make chat` starts `llm chat` in the same
+container against the running vLLM; `CHAT_ARGS` goes to `llm chat`.
+`make debate DEBATE_TOPIC="<motion>"` has two or more personas argue it
+(`DEBATE_ARGS="-n 4 -r 6"`, or `-p "Name=prompt"` per speaker).
 
 ## 4. Plot the results
 

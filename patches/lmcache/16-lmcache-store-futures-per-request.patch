@@ -31,13 +31,14 @@
 # (REQUEST_FAILURES) counts as ended and fails the group, but does not report
 # the request finished while a sibling store is still in flight.
 #
-# Rebased onto LMCache v0.5.8rc1.  Applies after patches 07-16
+# Rebased onto LMCache v0.6.0 (both get_finished copies take the group as is).
+# Applies after patches 07-16
 # (16-lmcache-standalone-prometheus-server).
 diff --git a/lmcache/integration/vllm/vllm_multi_process_adapter.py b/lmcache/integration/vllm/vllm_multi_process_adapter.py
-index 750ec207..99ca77f4 100644
+index 2c151ef74..3f1f52a59 100644
 --- a/lmcache/integration/vllm/vllm_multi_process_adapter.py
 +++ b/lmcache/integration/vllm/vllm_multi_process_adapter.py
-@@ -386,6 +386,65 @@ def _poll_transfer(request_id: str, future: Any) -> tuple[bool, Any]:
+@@ -413,6 +413,65 @@ def _poll_transfer(request_id: str, future: Any) -> tuple[bool, Any]:
          return True, False
  
  
@@ -103,7 +104,7 @@ index 750ec207..99ca77f4 100644
  @dataclass
  class ParallelStrategy:
      vllm_world_size: int
-@@ -1353,14 +1412,17 @@ class LMCacheMPWorkerAdapter:
+@@ -1480,7 +1539,9 @@ class LMCacheMPWorkerAdapter:
          self._kv_caches_released = False
  
          # Request futures
@@ -111,9 +112,10 @@ index 750ec207..99ca77f4 100644
 +        self.store_futures: dict[
 +            str, MessagingFuture[StoreResult] | _StoreFutureGroup
 +        ] = {}
-         # request_id -> (future, block_ids)
-         self.retrieve_futures: dict[
-             str, tuple[MessagingFuture[RetrieveResult], list[int]]
+         # Stores that read blocks the scheduler pinned, by ``op.pin_id``,
+         # until they end; then the pin ids until pop_ended_pins reports them.
+         self._pinned_store_futures: dict[int, MessagingFuture[StoreResult]] = {}
+@@ -1491,7 +1552,8 @@ class LMCacheMPWorkerAdapter:
          ] = {}
          # The IPC handle is not enough by itself; CUDA needs the exporting
          # event object to stay alive until the consumer is done with it.
@@ -123,7 +125,7 @@ index 750ec207..99ca77f4 100644
          self.retrieve_events: dict[str, _IpcEvent] = {}
  
          # Alternative error reports, drained together by either public getter.
-@@ -1876,9 +1938,17 @@ class LMCacheMPWorkerAdapter:
+@@ -2046,9 +2108,17 @@ class LMCacheMPWorkerAdapter:
              event,
              self.blocks_in_chunk,
          )
@@ -140,14 +142,14 @@ index 750ec207..99ca77f4 100644
          if event is not None:
 -            self.store_events[request_id] = event
 +            self.store_events.setdefault(request_id, []).append(event)
+         if op.pin_id is not None:
+             self._pinned_store_futures[op.pin_id] = future
  
-     @_lmcache_nvtx_annotate
-     def submit_retrieve_request(
-diff --git a/tests/v1/test_vllm_mp_adapter.py b/tests/v1/test_vllm_mp_adapter.py
-index 1e0380c9..6be82707 100644
---- a/tests/v1/test_vllm_mp_adapter.py
-+++ b/tests/v1/test_vllm_mp_adapter.py
-@@ -1214,6 +1214,95 @@ def test_store_keeps_event_until_future_finishes(fake_adapter):
+diff --git a/tests/integration/vllm/test_vllm_mp_adapter.py b/tests/integration/vllm/test_vllm_mp_adapter.py
+index e793fe519..b6106ebf3 100644
+--- a/tests/integration/vllm/test_vllm_mp_adapter.py
++++ b/tests/integration/vllm/test_vllm_mp_adapter.py
+@@ -1346,6 +1346,95 @@ def test_store_keeps_event_until_future_finishes(fake_adapter):
      assert event_ref() is None
  
  

@@ -93,7 +93,6 @@
 x-lmcache-env: &lmcache-env
   PYTHONWARNINGS: "ignore::FutureWarning:google.auth.transport.grpc"
   LMCACHE_PORT: "${LMCACHE_PORT:-6555}"
-  LMCACHE_TRANSPORT: "${LMCACHE_TRANSPORT:-grpc}"
   LMCACHE_L1_SIZE_GB: "${LMCACHE_L1_SIZE_GB:-20}"
   GDS_MODE: "${GDS_MODE:-}"
   GDS_SLAB_DATA: "${GDS_SLAB_DATA:-}"
@@ -135,12 +134,9 @@ x-lmcache-env: &lmcache-env
 # default, which other containers cannot reach.
 x-lmcache-command: &lmcache-command
   - |
-    # --transport on every variant below is LMCACHE_TRANSPORT: grpc, or zmq,
-    # which LMCache v0.5.9 deprecates and a later release removes.  The vLLM
-    # connector has to match it, and picks its client from the scheme of
-    # lmcache.mp.host: grpc:// for grpc, tcp:// for zmq.  make derives the
-    # scheme from the same variable; a caller that passes its own
-    # KV_TRANSFER_ARG has to keep the two in step.
+    # gRPC is LMCache's only request transport (and the server default) since
+    # v0.6.0 removed ZMQ, so no --transport flag is passed; the
+    # vLLM connector's lmcache.mp.host must use the grpc:// scheme.
     # Build coordinator flags once; empty when LMCACHE_COORDINATOR_URL is empty.
     # Out-of-image L2 adapter plugins: LMCache's `plugin` adapter type imports
     # a class from a dotted module path, which has to be on sys.path.  Point
@@ -174,7 +170,6 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport "$$LMCACHE_TRANSPORT" \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -192,7 +187,6 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport "$$LMCACHE_TRANSPORT" \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -216,7 +210,6 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport "$$LMCACHE_TRANSPORT" \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -227,7 +220,7 @@ x-lmcache-command: &lmcache-command
         --l2-adapter "$$LMCACHE_L2_ADAPTER_JSON" \
         $$_COORD_FLAGS
     elif [ "$$AIC_L2_BACKEND" = "nixl_posix_dynamic" ]; then
-      # nixl_store_dynamic POSIX: same POSIX/buffered-IO path as nixl_posix but
+      # nixl_store_dynamic POSIX: same POSIX path (and O_DIRECT default) as nixl_posix but
       # uses the dynamic-file adapter (one file per KV chunk, atomic rename on
       # store completion).  On restart, existing files are rediscovered lazily on
       # the first lookup miss — L2 blocks survive lmcache server restarts without
@@ -274,7 +267,6 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport "$$LMCACHE_TRANSPORT" \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -282,13 +274,14 @@ x-lmcache-command: &lmcache-command
         --l2-prefetch-max-in-flight "$$LMCACHE_L2_PREFETCH_MAX_IN_FLIGHT" \
         --worker-reap-timeout-seconds "$$LMCACHE_WORKER_REAP_TIMEOUT" \
         --prometheus-port 9091 \
-        --l2-adapter "{\"type\":\"nixl_store_dynamic\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"${LMCACHE_NIXL_DYNAMIC_DIRECT_IO:-false}\",\"max_capacity_gb\":\"$$_l2_budget\"}$$_L2_EVICT}" \
+        --l2-adapter "{\"type\":\"nixl_store_dynamic\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"${LMCACHE_NIXL_DYNAMIC_DIRECT_IO:-true}\",\"max_capacity_gb\":\"$$_l2_budget\"}$$_L2_EVICT}" \
         $$_COORD_FLAGS
     elif [ "$$AIC_NIXL_BACKEND" = "POSIX" ] || [ "$$AIC_L2_BACKEND" = "nixl_posix" ]; then
       # NIXL first-class POSIX plugin (cpu staging buffer, no hipFileBufRegister).
       # Use for nodes where GPUDirect P2PDMA is unavailable (e.g. XFS LVM, or a
       # CPU-only emulation node with no /dev/kfd at all).
-      # No NFS L2b — single POSIX NVMe L2 with buffered I/O.
+      # No NFS L2b — single POSIX NVMe L2, O_DIRECT unless
+      # LMCACHE_NIXL_POSIX_DIRECT_IO=false.
       # LMCACHE_NIXL_POSIX_SLOT_SIZE is the size of each pool file.  The adapter
       # pages every file at the L1 alignment and a chunk may span files, so
       # pool x slot size is the L2 capacity (32768 x 16 MiB = 512 GiB), not a
@@ -297,7 +290,6 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport "$$LMCACHE_TRANSPORT" \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -305,7 +297,7 @@ x-lmcache-command: &lmcache-command
         --l2-prefetch-max-in-flight "$$LMCACHE_L2_PREFETCH_MAX_IN_FLIGHT" \
         --worker-reap-timeout-seconds "$$LMCACHE_WORKER_REAP_TIMEOUT" \
         --prometheus-port 9091 \
-        --l2-adapter "{\"type\":\"nixl_store\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"${LMCACHE_NIXL_POSIX_DIRECT_IO:-false}\",\"file_size\":\"$$LMCACHE_NIXL_POSIX_SLOT_SIZE\"},\"pool_size\":$$LMCACHE_NIXL_POSIX_POOL$$_L2_EVICT}" \
+        --l2-adapter "{\"type\":\"nixl_store\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"${LMCACHE_NIXL_POSIX_DIRECT_IO:-true}\",\"file_size\":\"$$LMCACHE_NIXL_POSIX_SLOT_SIZE\"},\"pool_size\":$$LMCACHE_NIXL_POSIX_POOL$$_L2_EVICT}" \
         $$_COORD_FLAGS
     else
       # nixl AIS NVMe L2a + POSIX NFS L2b.  Both are file-based nixl_store
@@ -316,7 +308,6 @@ x-lmcache-command: &lmcache-command
         --host 0.0.0.0 \
         --http-host 0.0.0.0 \
         --http-port 8080 \
-        --transport "$$LMCACHE_TRANSPORT" \
         --port "$$LMCACHE_PORT" \
         --l1-size-gb "$$LMCACHE_L1_SIZE_GB" \
         --eviction-policy LRU \
@@ -626,6 +617,8 @@ services:
       # HIP IPC to the LMCache MP server -- otherwise register_kv_caches fails with
       # "invalid device pointer" (hipErrorInvalidDevicePointer) and the engine hangs.
       - PYTORCH_HIP_ALLOC_CONF=${PYTORCH_HIP_ALLOC_CONF:-expandable_segments:False}
+      # Passed through only when set; make sets it from VLM_NCCL_BUFFSIZE.
+      - NCCL_BUFFSIZE
       - PYTHONHASHSEED=0
       - PYTHONPYCACHEPREFIX=/pyc
       - TZ=${TZ:-America/Edmonton}
@@ -711,6 +704,7 @@ services:
         AGENTX_HARNESS_VERSION: ${AGENTX_HARNESS_VERSION:-1.0.14}
         AGENT_KV_GIT_URL: ${AGENT_KV_GIT_URL:-https://github.com/sbates130272/agent-kv}
         AGENT_KV_REF: ${AGENT_KV_REF:-19fcc86be6e267839889567ce5d20dd0fed6bbaf}
+        LLM_CLI_VERSION: ${LLM_CLI_VERSION:-0.38}
     image: ${AIC_CLIENT_IMAGE:-aic-client:latest}
     container_name: ${AIC_STACK:-aic}-client
     networks:
@@ -732,7 +726,7 @@ services:
   # alloy: Grafana Alloy collector — tails container logs via Docker socket and ships to Loki.
   loki:
     profiles: [monitoring, monitoring-base]
-    image: grafana/loki:3.5.0
+    image: grafana/loki:3.7.11
     container_name: ${AIC_STACK:-aic}-loki
     networks:
       aic-network:
@@ -745,7 +739,7 @@ services:
 
   alloy:
     profiles: [monitoring, monitoring-base]
-    image: grafana/alloy:v1.8.3
+    image: grafana/alloy:v1.23.0
     container_name: ${AIC_STACK:-aic}-alloy
     networks:
       aic-network:
@@ -771,7 +765,7 @@ services:
   # ---------------------------------------------------------------------------
   prometheus:
     profiles: [monitoring, monitoring-base]
-    image: ${AIC_PROM_IMAGE:-prom/prometheus:v3.14.0}
+    image: ${AIC_PROM_IMAGE:-prom/prometheus:v3.17.0}
     container_name: ${AIC_STACK:-aic}-prometheus
     networks:
       aic-network:
@@ -822,7 +816,7 @@ services:
   # ---------------------------------------------------------------------------
   node-exporter:
     profiles: [monitoring, exporters, exporters-cpu, exporters-safe]
-    image: ${AIC_NODE_EXPORTER_IMAGE:-quay.io/prometheus/node-exporter:v1.12.1}
+    image: ${AIC_NODE_EXPORTER_IMAGE:-quay.io/prometheus/node-exporter:v1.13.1}
     container_name: ${AIC_STACK:-aic}-node-exporter
     networks:
       aic-network:
@@ -846,7 +840,7 @@ services:
   # ---------------------------------------------------------------------------
   amdgpu-exporter:
     profiles: [monitoring, exporters, exporters-safe]
-    image: ${AIC_AMDGPU_EXPORTER_IMAGE:-rocm/device-metrics-exporter:v1.5.2}
+    image: ${AIC_AMDGPU_EXPORTER_IMAGE:-rocm/device-metrics-exporter:v1.5.4}
     container_name: ${AIC_STACK:-aic}-amdgpu-exporter
     networks:
       aic-network:
@@ -911,7 +905,7 @@ services:
   # ---------------------------------------------------------------------------
   grafana:
     profiles: [monitoring, monitoring-base]
-    image: ${AIC_GRAFANA_IMAGE:-grafana/grafana:13.2.2}
+    image: ${AIC_GRAFANA_IMAGE:-grafana/grafana:13.4.1}
     container_name: ${AIC_STACK:-aic}-grafana
     networks:
       aic-network:

@@ -1,0 +1,168 @@
+#!/opt/aic/venv/bin/python3
+# Copyright (c) Advanced Micro Devices, Inc. All rights reserved.
+#
+# SPDX-License-Identifier: MIT
+"""Several personas debate a motion against one OpenAI-compatible server.
+
+Speakers take turns round-robin.  Each sees its own earlier turns as
+"assistant" and everyone else's, named, as one "user" message per gap, so the
+model always gets an ordinary alternating chat.  The whole transcript is resent
+every turn, which also makes a debate a growing-prefix load for the KV cache.
+"""
+import argparse
+import os
+import re
+import sys
+
+from openai import BadRequestError, OpenAI
+
+DEFAULTS = [
+    ("Proponent", "You argue FOR the motion."),
+    ("Opponent", "You argue AGAINST the motion."),
+    ("Skeptic", "You doubt both sides and demand evidence for every claim."),
+    ("Pragmatist", "You care only about what works in practice and its cost."),
+    ("Historian", "You argue from precedent: what happened when this was tried before."),
+    ("Contrarian", "You take whichever position the last speaker did not."),
+]
+STYLE = ("Stay in character. Be sharp and concise (under {words} words). "
+         "Respond to the previous speakers by name; do not repeat yourself. "
+         "Reply with your words only: no name or label in front.")
+
+
+def parse():
+    p = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Server and model come from AIC_CHAT_URL (default "
+               "http://aic-lmcache:8000) and AIC_CHAT_MODEL (default: the "
+               "first model the server lists).")
+    p.add_argument("topic", help="the motion")
+    p.add_argument("-n", "--agents", type=int, default=2,
+                   help=f"number of built-in personas, 2-{len(DEFAULTS)} (default 2)")
+    p.add_argument("-p", "--persona", action="append", default=[], metavar="NAME=PROMPT",
+                   help="a persona of your own; repeat for each speaker (replaces --agents)")
+    p.add_argument("-r", "--rounds", type=int, default=4,
+                   help="times every speaker talks (default 4)")
+    p.add_argument("--words", type=int, default=120, help="word limit asked of each turn")
+    p.add_argument("--max-tokens", type=int, default=300, help="hard cap per turn")
+    p.add_argument("--window", type=int, default=0,
+                   help="turns of transcript each speaker sees; 0 = all that fit "
+                        "the model's context (default)")
+    p.add_argument("--temperature", type=float, default=0.8)
+    a = p.parse_args()
+    if a.persona:
+        people = []
+        for spec in a.persona:
+            name, sep, prompt = spec.partition("=")
+            if not sep or not name.strip() or not prompt.strip():
+                p.error(f"--persona wants NAME=PROMPT, got {spec!r}")
+            people.append((name.strip(), prompt.strip()))
+    else:
+        if not 2 <= a.agents <= len(DEFAULTS):
+            p.error(f"--agents must be 2-{len(DEFAULTS)}; use --persona for more")
+        people = DEFAULTS[:a.agents]
+    if len(people) < 2:
+        p.error("a debate needs at least two speakers")
+    return a, people
+
+
+def messages(me, prompt, topic, words, transcript):
+    names = ", ".join(n for n, _ in transcript.speakers if n != me)
+    out = [{"role": "system", "content":
+            f"You are {me}, in a debate with {names}.\n{prompt}\n"
+            f"{STYLE.format(words=words)}\nMotion: {topic}"}]
+    pending = [] if transcript.turns else [f"The motion is: {topic}. Open the debate."]
+    for name, text in transcript.visible():
+        if name == me:
+            if pending:
+                out.append({"role": "user", "content": "\n\n".join(pending)})
+                pending = []
+            out.append({"role": "assistant", "content": text})
+        else:
+            pending.append(f"{name}: {text}")
+    out.append({"role": "user", "content": "\n\n".join(pending) or "Continue."})
+    return out
+
+
+def unlabel(text, names):
+    """Drop the "Name:" labels a model copies from the transcript format."""
+    label = re.compile(r"^\s*\[?(?:%s)\]?\s*:\s*" % "|".join(map(re.escape, names)))
+    while True:
+        stripped = label.sub("", text, count=1)
+        if stripped == text:
+            return text.strip()
+        text = stripped
+
+
+class Transcript:
+    def __init__(self, speakers, window):
+        self.speakers, self.window, self.turns = speakers, window, []
+        # Turns dropped from the front because the prompt outgrew the context.
+        self.skip = 0
+
+    def visible(self):
+        turns = self.turns[self.skip:]
+        return turns[-self.window:] if self.window else turns
+
+
+def too_long(err):
+    return "context length" in str(err) or "maximum context" in str(err)
+
+
+def open_stream(client, t, build, **kw):
+    """Start a turn, dropping the oldest turns while the prompt is too long."""
+    while True:
+        try:
+            return client.chat.completions.create(messages=build(), **kw)
+        except BadRequestError as err:
+            if not too_long(err) or t.skip >= len(t.turns):
+                raise
+            if t.skip == 0:
+                print("\n(aic-debate: transcript outgrew the model's context; "
+                      "dropping the oldest turns)", file=sys.stderr, flush=True)
+            t.skip += 1
+
+
+def main():
+    a, people = parse()
+    url = os.environ.get("AIC_CHAT_URL", "http://aic-lmcache:8000").rstrip("/")
+    url = url if url.endswith("/v1") else url + "/v1"
+    client = OpenAI(base_url=url, api_key=os.environ.get("OPENAI_API_KEY", "none"))
+    model = os.environ.get("AIC_CHAT_MODEL") or client.models.list().data[0].id
+    print(f"aic-debate: {model} at {url}; {', '.join(n for n, _ in people)}; "
+          f"{a.rounds} round(s)\nMotion: {a.topic}", flush=True)
+    names = [n for n, _ in people]
+    t = Transcript(people, a.window)
+    for rnd in range(a.rounds):
+        for name, prompt in people:
+            print(f"\n[{name}] ", end="", flush=True)
+            reply, head = "", True
+            stream = open_stream(
+                client, t,
+                lambda: messages(name, prompt, a.topic, a.words, t),
+                model=model, stream=True, max_tokens=a.max_tokens,
+                temperature=a.temperature)
+            for chunk in stream:
+                if chunk.choices:
+                    reply += chunk.choices[0].delta.content or ""
+                    if head:
+                        # Hold output until a possible leading label is past.
+                        if len(reply) < 40 and ":" not in reply:
+                            continue
+                        head = False
+                        out = unlabel(reply, names)
+                    else:
+                        out = chunk.choices[0].delta.content or ""
+                    print(out, end="", flush=True)
+            if head:
+                print(unlabel(reply, names), end="")
+            print()
+            t.turns.append((name, unlabel(reply, names)))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:
+        print(file=sys.stderr)
+        sys.exit(130)

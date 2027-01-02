@@ -9,7 +9,7 @@
 # .slurm/run-build-distribute.sh.  It says nothing about Slurm: these are
 # routinely run as single-node Slurm jobs via the wrappers in .slurm/.
 
-.PHONY: client-build bench bench-list cliff plot kvbench-up kvbench-down \
+.PHONY: client-build bench bench-list chat debate cliff plot kvbench-up kvbench-down \
         cliff-kvbench-local test-emulate-local capture-profile-local \
         test-rocjitsu-local agentx-corpus agentx-run agentx-sweep \
         agent-simple-run agent-kv-nvme-sweep
@@ -70,6 +70,23 @@ bench:
 bench-list:
 	$(_wait_aic_client)
 	@docker exec $(AIC_STACK)-client aic-bench list
+
+# Interactive chat (llm chat) with the running vLLM; CHAT_ARGS go to llm chat.
+CHAT_ARGS ?=
+chat:
+	$(_wait_aic_client)
+	@$(_bench_endpoint); \
+	docker exec -it -e AIC_CHAT_URL="$$_ep" $(AIC_STACK)-client aic-chat $(CHAT_ARGS)
+
+# Personas debating DEBATE_TOPIC against the running vLLM; DEBATE_ARGS go to
+# aic-debate (e.g. "-n 4 -r 6", or -p "Name=prompt" per speaker).
+DEBATE_TOPIC ?=
+DEBATE_ARGS  ?=
+debate:
+	@test -n "$(DEBATE_TOPIC)" || { echo 'ERROR: set DEBATE_TOPIC="<motion>"' >&2; exit 1; }
+	$(_wait_aic_client)
+	@$(_bench_endpoint); \
+	docker exec -it -e AIC_CHAT_URL="$$_ep" $(AIC_STACK)-client aic-debate $(DEBATE_ARGS) -- "$(DEBATE_TOPIC)"
 
 cliff: prep-dirs
 	@test -n "$(BENCH_MODEL)" || { \
@@ -794,7 +811,7 @@ test-rocjitsu-local: prep-dirs
 	_imgs="$$_imgs $$("$$_cd" AIC_NODE_EXPORTER_IMAGE) $$("$$_cd" AIC_AMDGPU_EXPORTER_IMAGE)"; \
 	ssh $$_ssh_flags "$$_vmuser@localhost" \
 	    "for img in $$_imgs \
-	                grafana/loki:3.5.0 grafana/alloy:v1.8.3 python:3.12-slim; do \
+	                grafana/loki:3.7.11 grafana/alloy:v1.23.0 python:3.12-slim; do \
 	         sudo docker image inspect \$$img >/dev/null 2>&1 \
 	             && echo \"  \$$img already present\" \
 	             || { echo \"  Pulling \$$img ...\"; sudo docker pull -q \$$img; }; \

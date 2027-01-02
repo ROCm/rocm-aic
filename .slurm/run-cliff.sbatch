@@ -166,8 +166,9 @@ LMCACHE_NVME_POOL="${LMCACHE_NVME_POOL:-4096}"
 # land on disk so iter 0 sees a warm, unsaturated cache.  Default 300 s is sized
 # for c=32 per-client with workers=1; reduce for shared prefix or more workers.
 # Post-warmup drain: time (s) for async POSIX writes to land on disk before
-# measuring.  The XFS LVM uses buffered I/O (page cache) so dirty pages flush
-# in seconds.  10s is ample; 300s was a conservative over-estimate.
+# measuring.  With buffered L2 I/O dirty pages flush in seconds; O_DIRECT
+# writes are on disk when they complete.  10s is ample; 300s was a
+# conservative over-estimate.
 POST_WARMUP_SLEEP_S="${POST_WARMUP_SLEEP_S:-10}"
 # Warmup waves per concurrency level, every arm.  gpt-oss's sliding-window
 # layers make a client's prefix hit in full only on its third request, so one
@@ -215,7 +216,7 @@ AIC_NIXL_BACKEND="${AIC_NIXL_BACKEND:-AIS}"
 AIC_LOCAL_DISK_SIZE_GB="${AIC_LOCAL_DISK_SIZE_GB:-320}" # max_local_disk_size (GB)
 # use_odirect=false -> buffered I/O through the PAGE CACHE (page cache acts as a fast
 # second tier); true -> O_DIRECT (bypass page cache, needs block-aligned chunks).
-AIC_L2_ODIRECT="${AIC_L2_ODIRECT:-false}"
+AIC_L2_ODIRECT="${AIC_L2_ODIRECT:-true}"
 # nixl_posix is shorthand for the NIXL first-class POSIX plugin: normalize it here (at
 # top level) to POSIX so the tiers log and the config writer agree.
 if [[ "${AIC_L2_BACKEND}" == nixl_posix ]]; then

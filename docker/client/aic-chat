@@ -1,0 +1,33 @@
+#!/bin/sh
+# Copyright (c) Advanced Micro Devices, Inc. All rights reserved.
+#
+# SPDX-License-Identifier: MIT
+#
+# Interactive chat with the stack's vLLM through `llm chat`.  `llm` reaches an
+# OpenAI-compatible server only through a model entry in its config, and that
+# entry needs the served model name, so it is written here from /v1/models.
+# Any arguments go to `llm chat` (e.g. -s "<system prompt>", -o temperature 0).
+#   AIC_CHAT_URL  server base URL, with or without /v1 (default: the tiered vLLM)
+#   AIC_CHAT_MODEL  served model name (default: the first one the server lists)
+set -eu
+url="${AIC_CHAT_URL:-http://aic-lmcache:8000}"
+url="${url%/}"
+case "${url}" in */v1) ;; *) url="${url}/v1" ;; esac
+model="${AIC_CHAT_MODEL:-}"
+if [ -z "${model}" ]; then
+  model="$(curl -sf "${url}/models" | /opt/aic/venv/bin/python3 -c \
+    'import json, sys; print(json.load(sys.stdin)["data"][0]["id"])')" || {
+    echo "aic-chat: no model listed at ${url}/models" >&2
+    exit 1
+  }
+fi
+export LLM_USER_PATH="${LLM_USER_PATH:-/tmp/llm}"
+mkdir -p "${LLM_USER_PATH}"
+cat > "${LLM_USER_PATH}/extra-openai-models.yaml" <<EOF
+- model_id: aic
+  model_name: "${model}"
+  api_base: "${url}"
+  can_stream: true
+EOF
+echo "aic-chat: ${model} at ${url}" >&2
+exec llm chat -m aic "$@"

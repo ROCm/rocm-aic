@@ -124,11 +124,11 @@ keeps equal to bake's.
 | `PYTORCH_REF` | `28af14b6966ded1995d135b28849afbcf10c293f` | `docker/docker-bake.hcl` | `ROCm/pytorch` commit built from source. A SHA, because `ROCm/pytorch` tags no release of the series |
 | `PYTORCH_SERIES` | `2.16` | `docker/docker-bake.hcl` | Display only: the torch series in the image tag, README and release notes, and the CPU torch the emulate builds install. Bump with `PYTORCH_REF` |
 | `TORCHVISION_REF` | `v0.29.2` | `docker/docker-bake.hcl` | Ref of torchvision built against that PyTorch |
-| `VLLM_REF` | `v0.35.0` | `docker/docker-bake.hcl` | vLLM ref |
+| `VLLM_REF` | `v0.36.0` | `docker/docker-bake.hcl` | vLLM ref |
 | `LLM_EMU_REF` | `b71c602` | `docker/docker-bake.hcl` | llm-emu ref (the emulation plugin) |
-| `AITER_REF` | `v0.1.32` | `docker/docker-bake.hcl` | ROCm AITER ref installed into every image; override only together with a validated `FLASH_ATTN_REF` |
+| `AITER_REF` | `v0.1.34` | `docker/docker-bake.hcl` | ROCm AITER ref installed into every image; override only together with a validated `FLASH_ATTN_REF` |
 | `FLASH_ATTN_REF` | `4a948e9c` | `docker/docker-bake.hcl` | FlashAttention ref, built for the CDNA (`gfx9*`) arches only |
-| `LMCACHE_REF` | `v0.5.9` | `docker/docker-bake.hcl` | LMCache ref |
+| `LMCACHE_REF` | `v0.6.0` | `docker/docker-bake.hcl` | LMCache ref |
 | `NIXL_REF` | `v1.6.0` | `docker/docker-bake.hcl` | NIXL ref |
 | `CUPY_VERSION` | `14.2.0` | `docker/docker-bake.hcl` | `cupy-rocm-7-0` release installed into `aic-lmcache` and `aic-vllm` |
 | `UCX_REF` | `v1.23.0` | `docker/docker-bake.hcl` | UCX ref (NIXL's transport) source-built into the base image |
@@ -142,6 +142,7 @@ keeps equal to bake's.
 | `AIPERF_VERSION` | `0.13.0` | `docker/docker-bake.hcl` | `aiperf` release installed into the `aic-client` image, in its own virtualenv; `latest` takes whatever `PyPI` serves on the day of the build |
 | `AGENTX_HARNESS_VERSION` | `1.0.14` | `docker/docker-bake.hcl` | `agentx-harness` release installed into the `aic-client` image, in its own virtualenv, as `agentx`. The client the published AgentX results are produced with; it bundles its own `aiperf`, which alone defines the `agentx` scenario |
 | `AGENT_KV_REF` | `19fcc86be6e267839889567ce5d20dd0fed6bbaf` | `docker/docker-bake.hcl` | agent-kv commit installed into the `aic-client` image. A SHA, because agent-kv has no tags |
+| `LLM_CLI_VERSION` | `0.38` | `docker/docker-bake.hcl` | `llm` release installed into the `aic-client` image, in its own virtualenv; `aic-chat` and `make chat` run its `llm chat` |
 <!-- END generated:pins -->
 
 ### Source repositories
@@ -298,20 +299,19 @@ keeps equal to bake's.
 <!-- BEGIN generated:lmcache -->
 | Variable | Default | Owner | Description |
 | --- | --- | --- | --- |
-| `LMCACHE_PORT` | `6555` | `docker/docker-compose.yml` | Request port of the LMCache MP server (gRPC, or ZMQ with `LMCACHE_TRANSPORT=zmq`) |
-| `LMCACHE_TRANSPORT` | `grpc` | `docker/docker-compose.yml` | Request transport between vLLM and the LMCache server: `grpc`, or `zmq`, which LMCache deprecates and will remove. make gives the connector the matching URL scheme (`grpc://` or `tcp://`); a hand-written `KV_TRANSFER_ARG` has to match too |
+| `LMCACHE_PORT` | `6555` | `docker/docker-compose.yml` | gRPC request port of the LMCache MP server |
 | `LMCACHE_L1_SIZE_GB` | `20` | `docker/docker-compose.yml` | L1 cap in GiB: DRAM in the standard mode, slab size in GDS mode |
 | `AIC_L2_BACKEND` | `nixl_posix_dynamic`; `nixl_posix` (`lmcache-emulator`); `nixl_posix` (`Makefile`, SPUR) | `docker/docker-compose.yml` | L2 backend: `nixl_posix_dynamic` (NIXL POSIX, one file per KV chunk, kept across restarts), `nixl_posix` (NIXL POSIX on a fixed pool of files), `nixl` (AIS NVMe plus POSIX NFS; does not start on ROCm 10.2, where hipFile takes GPU memory only), `local_disk` (LMCache's own disk backend through a mounted config) or `none`. `nixl_posix` is the SPUR and emulation default |
 | `AIC_NIXL_BACKEND` | `AIS` | `docker/docker-compose.yml` | NIXL plugin of the `nixl` backend: `AIS` (hipFile, P2PDMA) or `POSIX` |
-| `AIC_NIXL_USE_DIRECT_IO` | `true` | `docker/docker-compose.yml` | `O_DIRECT` for the AIS NVMe pool. The POSIX plugin always uses buffered I/O |
+| `AIC_NIXL_USE_DIRECT_IO` | `true` | `docker/docker-compose.yml` | `O_DIRECT` for the AIS NVMe pool. The NFS pool of the `nixl` backend always uses buffered I/O |
 | `LMCACHE_NVME_POOL` | `4096` | `docker/docker-compose.yml` | NIXL pool slots of the NVMe adapter |
 | `LMCACHE_NVME_SLOT_SIZE` | `268435456` | `docker/docker-compose.yml` | File size per NVMe pool slot, bytes (256 MiB) |
 | `LMCACHE_NFS_POOL` | `1024` | `docker/docker-compose.yml` | NIXL pool slots of the NFS adapter |
 | `LMCACHE_NIXL_POSIX_SLOT_SIZE` | `16777216` | `docker/docker-compose.yml` | Size of each POSIX pool file, bytes (16 MiB). L2 capacity is pool x this size; a multiple of 4 KiB |
 | `LMCACHE_NIXL_POSIX_POOL` | `32768` | `docker/docker-compose.yml` | Pool slots of the POSIX backend |
-| `LMCACHE_NIXL_POSIX_DIRECT_IO` | `false` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix`. Buffered I/O (the default) lets the host page cache absorb L2 traffic, which flatters L2 read figures on a node with spare RAM; `true` measures the device |
+| `LMCACHE_NIXL_POSIX_DIRECT_IO` | `true` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix` (default `true`), so L2 figures measure the device. `false` lets the host page cache absorb L2 traffic, which flatters L2 reads on a node with spare RAM |
 | `LMCACHE_NIXL_DYNAMIC_MAX_GB` | `100` | `docker/docker-compose.yml` | Cap in GiB on the `nixl_posix_dynamic` directory. Files earlier runs left there count against it: at start they are kept if they are at most half the cap, deleted otherwise, and the server may write the remainder |
-| `LMCACHE_NIXL_DYNAMIC_DIRECT_IO` | `false` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix_dynamic`, as `LMCACHE_NIXL_POSIX_DIRECT_IO` is for the static pool |
+| `LMCACHE_NIXL_DYNAMIC_DIRECT_IO` | `true` | `docker/docker-compose.yml` | `O_DIRECT` for `nixl_posix_dynamic`, as `LMCACHE_NIXL_POSIX_DIRECT_IO` is for the static pool |
 | `LMCACHE_L2_EVICTION_WATERMARK` | (unset) | `docker/docker-compose.yml` | Fraction of L2 capacity that triggers eviction, e.g. `0.85`. Unset means no L2 eviction: a full L2 keeps the oldest data and fails every later store. Applies to both NIXL adapters |
 | `LMCACHE_L2_EVICTION_POLICY` | (unset) | `docker/docker-compose.yml` | L2 eviction policy when the watermark is set |
 | `LMCACHE_L2_EVICTION_RATIO` | (unset) | `docker/docker-compose.yml` | Fraction of L2 dropped each time the watermark is crossed |
@@ -350,6 +350,7 @@ keeps equal to bake's.
 | `VLM_MAX_MODEL_LEN` | `32768`; `4096` (`vllm-emulator`) | `docker/docker-compose.yml` | `--max-model-len` |
 | `VLM_MAX_NUM_BATCHED_TOKENS` | `4096` | `docker/docker-compose.yml` | `--max-num-batched-tokens` |
 | `VLM_BLOCK_SIZE` | `64` | `docker/docker-compose.yml` | `--block-size`; match it to the model and connector cache geometry |
+| `VLM_NCCL_BUFFSIZE` | `$(if $(filter-out 1,$(or $(TENSOR_PARALLEL_SIZE),1)),,1048576)` | `Makefile` | `NCCL_BUFFSIZE` for vLLM's RCCL communicators. Defaults to 1 MiB at `TENSOR_PARALLEL_SIZE=1`, which saves ~3 GiB of VRAM; empty leaves the RCCL default |
 | `VLM_LOAD_FORMAT` | `fastsafetensors` | `docker/docker-compose.yml` | `--load-format`. `fastsafetensors` is CDNA-only; use `auto` on RDNA |
 | `VLM_ATTENTION_BACKEND` | `TRITON_ATTN` | `docker/docker-compose.yml` | `--attention-backend`. `TRITON_ATTN` is the one that supports KV connectors |
 | `VLM_KV_CACHE_DTYPE` | `auto` | `docker/docker-compose.yml` | `--kv-cache-dtype`. `auto` stores KV in the model dtype; `fp8` roughly doubles KV capacity where the arch has native `fp8`, but gave repeated-token glitches with Qwen2.5-3B on gfx1201 |
@@ -401,13 +402,13 @@ See [METRICS_TELEMETRY.md](METRICS_TELEMETRY.md).
 | `AIC_MONITORING` | `1` | `monitoring/monitoring-lib.sh` | Slurm jobs: `1` starts the Prometheus sidecar, `0` skips it |
 | `AIC_EXPORTERS` | `1`; `safe` (`Makefile`, SPUR) | `monitoring/monitoring-lib.sh` | Slurm jobs: `1` also starts the containerized exporter fleet, `0` is Prometheus only, `safe` is the subset SPUR permits. `make` exports `safe` on SPUR; the local make targets pick exporters with compose profiles instead |
 | `AIC_METRICS_DIR` | `../logs/prometheus`; `$(CURDIR)/logs/prometheus` (`Makefile`); `${REPO}/logs/${SLURM_JOB_ID:-manual}/prometheus` (`.slurm/run-cliff.sbatch`) | `docker/docker-compose.yml` | Prometheus TSDB directory. The cliff job writes it under its own log directory |
-| `AIC_PROM_IMAGE` | `prom/prometheus:v3.14.0` | `docker/docker-compose.yml` | Prometheus image |
+| `AIC_PROM_IMAGE` | `prom/prometheus:v3.17.0` | `docker/docker-compose.yml` | Prometheus image |
 | `AIC_PROM_RETENTION` | `90d` | `docker/docker-compose.yml` | Prometheus TSDB retention |
 | `PROM_UID` | `65534` | `docker/docker-compose.yml` | User id Prometheus runs as, so it can write the TSDB directory; make passes the caller's |
 | `PROM_GID` | `65534` | `docker/docker-compose.yml` | Group id Prometheus runs as |
-| `AIC_GRAFANA_IMAGE` | `grafana/grafana:13.2.2` | `docker/docker-compose.yml` | Grafana image |
-| `AIC_NODE_EXPORTER_IMAGE` | `quay.io/prometheus/node-exporter:v1.12.1` | `docker/docker-compose.yml` | Node exporter image |
-| `AIC_AMDGPU_EXPORTER_IMAGE` | `rocm/device-metrics-exporter:v1.5.2` | `docker/docker-compose.yml` | AMD GPU metrics exporter image |
+| `AIC_GRAFANA_IMAGE` | `grafana/grafana:13.4.1` | `docker/docker-compose.yml` | Grafana image |
+| `AIC_NODE_EXPORTER_IMAGE` | `quay.io/prometheus/node-exporter:v1.13.1` | `docker/docker-compose.yml` | Node exporter image |
+| `AIC_AMDGPU_EXPORTER_IMAGE` | `rocm/device-metrics-exporter:v1.5.4` | `docker/docker-compose.yml` | AMD GPU metrics exporter image |
 | `AIC_NVME_EXPORTER_IMAGE` | `aic-nvme-exporter:local`; `aic-nvme-exporter:latest` (`.slurm/run-build-distribute.sh`) | `docker/docker-compose.yml` | NVMe exporter image. A local bake tags it `:local`; the Slurm build stores it as `:latest` |
 | `AIC_RDMA_EXPORTER_IMAGE` | `aic-rdma-exporter:local`; `aic-rdma-exporter:latest` (`.slurm/run-build-distribute.sh`) | `docker/docker-compose.yml` | RDMA exporter image; tagged like the NVMe one |
 | `AIC_HSA_SNOOP_PID_MODE` | `host` (only when unset); `container:${AIC_STACK}-lmcache` (`monitoring/monitoring-lib.sh`) | `docker/docker-compose.yml` | PID namespace of the hsa-snoop container. Empty means private. Only `host` yields per-process metrics at all, because the kprobe reports host PIDs and a queue whose pid is invisible is dropped at its first unreadable poll; SPUR refuses that, so make and the monitoring library default it to `container:<stack>-lmcache` there, which exports queue counts only |
@@ -446,6 +447,9 @@ lists the subcommands. See
 | --- | --- | --- | --- |
 | `BENCH` | `list` | `mk/bench.mk` | `aic-bench` subcommand `make bench` runs |
 | `BENCH_ARGS` | (empty) | `mk/bench.mk` | Arguments `make bench` passes to the tool behind the subcommand, unchanged |
+| `CHAT_ARGS` | (empty) | `mk/bench.mk` | Arguments `make chat` passes to `llm chat`, e.g. `-s "<system prompt>"` |
+| `DEBATE_TOPIC` | (empty) | `mk/bench.mk` | The motion `make debate` has its personas argue |
+| `DEBATE_ARGS` | (empty) | `mk/bench.mk` | Arguments `make debate` passes to `aic-debate`: `-n` speakers (2-6 built-in personas), `-r` rounds, `-p "Name=prompt"` per custom speaker |
 | `AIC_BENCH_ENDPOINT` | `http://aic-lmcache:8000` | `benchmarks/aic_bench_serve.py` | Server base URL on the `aic` bridge, without `/v1`; `aic-bench --endpoint`. `make bench` passes `BENCH_ENDPOINT`, or the running tiered vLLM |
 | `AIC_BENCH_MODEL` | (unset) | `benchmarks/common/kv_client.py` | Served model name; `aic-bench --model`. Empty takes the first model the endpoint lists |
 | `AIC_BENCH_OUT` | `/logs/bench` | `benchmarks/aic_bench_serve.py` | Results root in the container; `aic-bench --out`. A run writes to `<out>/<subcommand>/<UTC timestamp>/`, and `/logs` is `logs/` in the checkout |
@@ -520,7 +524,7 @@ These name them instead; nothing sets them by default.
 | `AIC_LOCAL_CPU` | `false` | `.slurm/run-cliff.sbatch` | `true` puts an LMCache DRAM L1 in front of the NVMe L2 in the `nvme` arm |
 | `LMCACHE_MAX_LOCAL_CPU_SIZE` | `40` | `.slurm/run-cliff.sbatch` | Size of that DRAM L1, GB |
 | `AIC_LOCAL_DISK_SIZE_GB` | `320` | `.slurm/run-cliff.sbatch` | `local_disk` backend: maximum disk size, GB |
-| `AIC_L2_ODIRECT` | `false` | `.slurm/run-cliff.sbatch` | `local_disk` backend: `true` uses `O_DIRECT`, `false` goes through the page cache |
+| `AIC_L2_ODIRECT` | `true` | `.slurm/run-cliff.sbatch` | `local_disk` backend: `true` (the default) uses `O_DIRECT`, `false` goes through the page cache |
 | `AIC_KV_LOAD_FAILURE_POLICY` | (empty) | `.slurm/run-cliff.sbatch` | vLLM `kv_load_failure_policy` for the connector arms: `recompute` or `fail`. Empty leaves vLLM's default |
 | `POST_WARMUP_SLEEP_S` | `10` | `.slurm/run-cliff.sbatch` | Seconds to wait after each warm-up wave so asynchronous L2 writes land before the timed iterations |
 | `AIC_CLIFF_WARMUP_WAVES` | `2` | `.slurm/run-cliff.sbatch` | Warm-up waves per concurrency level |

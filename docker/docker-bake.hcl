@@ -44,7 +44,7 @@ variable "AIC_VERSION"   { default = "0.1.0" }
 variable "ROCM_VERSION"      { default = "10.2.0" }
 # ROCm/pytorch publishes no tag for the 2.16 series, so a SHA is the only
 # reproducible ref.  28af14b is the head of release/2.16 as of 2026-12-17, a
-# branch still in bring-up.  vLLM v0.35.0 pins torch 2.14.0 and is built
+# branch still in bring-up.  vLLM v0.36.0 pins torch 2.14.0 and is built
 # against this one regardless.  To go back a series, release/2.15 was at
 # 167627b6f80ff431cba57d01404503fd6231d160 on the same day (PYTORCH_SERIES 2.15).
 variable "PYTORCH_REF"       { default = "28af14b6966ded1995d135b28849afbcf10c293f" }
@@ -53,12 +53,12 @@ variable "PYTORCH_REF"       { default = "28af14b6966ded1995d135b28849afbcf10c29
 # emulate builds install.  Bump alongside PYTORCH_REF.
 variable "PYTORCH_SERIES"    { default = "2.16" }
 variable "TORCHVISION_REF"   { default = "v0.29.2" }
-variable "VLLM_REF"          { default = "v0.35.0" }
+variable "VLLM_REF"          { default = "v0.36.0" }
 variable "VLLM_TARGET_DEVICE" { default = "rocm" }
 variable "LLM_EMU_REF"       { default = "b71c602" }
-variable "AITER_REF"         { default = "v0.1.32" }
+variable "AITER_REF"         { default = "v0.1.34" }
 variable "FLASH_ATTN_REF"    { default = "4a948e9c" }
-variable "LMCACHE_REF"       { default = "v0.5.9" }
+variable "LMCACHE_REF"       { default = "v0.6.0" }
 variable "NIXL_REF"          { default = "v1.6.0" }
 # cupy-rocm-7-0 on both ends of the HIP IPC path (aic-lmcache and aic-vllm).
 variable "CUPY_VERSION"      { default = "14.2.0" }
@@ -84,7 +84,7 @@ variable "ROCM_APT_KEYRING_URL" { default = "https://repo.amd.com/rocm/packages/
 # from ROCM_VERSION: the 10.2 branch is release/therock-10.2, with no patch level.
 variable "CLR_REF"            { default = "release/therock-10.2" }
 # Triton is source-built for aic-base; the ref follows vLLM's Dockerfile.rocm_base
-# (v0.35.0 pins 669b31ac on this branch; the head was 89c3a46 on 2026-12-17).
+# (v0.36.0 still pins 669b31ac on this branch; the head was 89c3a46 on 2026-12-17).
 variable "TRITON_REF"         { default = "release/internal/3.8.x" }
 
 # Repository URLs — forwarded like the pins so a build can be pointed at a fork.
@@ -121,6 +121,8 @@ variable "AGENTX_HARNESS_VERSION" { default = "1.0.14" }
 # A commit: agent-kv has no tags.
 variable "AGENT_KV_GIT_URL"      { default = "https://github.com/sbates130272/agent-kv" }
 variable "AGENT_KV_REF"          { default = "19fcc86be6e267839889567ce5d20dd0fed6bbaf" }
+# Simon Willison's `llm` CLI, behind aic-chat.
+variable "LLM_CLI_VERSION"       { default = "0.38" }
 
 # ---- Build knobs (override via env) ------------------------------------------
 
@@ -620,6 +622,7 @@ target "client" {
     AGENTX_HARNESS_VERSION = AGENTX_HARNESS_VERSION
     AGENT_KV_GIT_URL = AGENT_KV_GIT_URL
     AGENT_KV_REF     = AGENT_KV_REF
+    LLM_CLI_VERSION  = LLM_CLI_VERSION
   }
   cache-from = cache_from("noarch", "client")
   cache-to   = cache_to("noarch", "client")

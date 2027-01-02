@@ -101,7 +101,6 @@ docker run -d --name "${LMCACHE_C}" \
     --entrypoint /bin/bash \
     "${AIC_IMAGE}" \
     -c "exec lmcache server \
-        --transport grpc \
         --host 0.0.0.0 \
         --port ${LMCACHE_PORT} \
         --l1-size-gb 1 \
@@ -109,7 +108,7 @@ docker run -d --name "${LMCACHE_C}" \
         --max-gpu-workers 1 \
         --worker-reap-timeout-seconds 3600 \
         --l2-prefetch-max-in-flight 32 \
-        --l2-adapter '{\"type\":\"nixl_store\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"false\",\"file_size\":\"${_slot}\"},\"pool_size\":4096}'"
+        --l2-adapter '{\"type\":\"nixl_store\",\"backend\":\"POSIX\",\"backend_params\":{\"file_path\":\"/data/nvme/lmcache\",\"use_direct_io\":\"true\",\"file_size\":\"${_slot}\"},\"pool_size\":4096}'"
 
 # Stream lmcache logs immediately
 docker logs -f --timestamps "${LMCACHE_C}" > "${LOGDIR}/lmcache.log" 2>&1 &

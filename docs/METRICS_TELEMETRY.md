@@ -87,8 +87,8 @@ make endpoints   # → prints the Grafana URL to open
 [ENVIRONMENT.md](ENVIRONMENT.md#monitoring); `docker/docker-compose.yml` owns
 them.
 
-The `monitoring` profile also starts **Loki** (`grafana/loki:3.5.0`) and
-**Grafana Alloy** (`grafana/alloy:v1.8.3`); Alloy tails the stack's container
+The `monitoring` profile also starts **Loki** (`grafana/loki:3.7.11`) and
+**Grafana Alloy** (`grafana/alloy:v1.23.0`); Alloy tails the stack's container
 logs via the Docker socket and ships them to Loki, so container logs are
 queryable from the same Grafana as the metrics.
 

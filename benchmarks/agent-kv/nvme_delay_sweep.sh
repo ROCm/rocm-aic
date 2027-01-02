@@ -7,8 +7,9 @@
 #
 # agent-kv changes the delay with `sudo dmsetup`.  aic-client is unprivileged,
 # so shim/sudo there forwards each change to this script, which applies it on
-# the host with sudo and then drops the L2 files from the page cache: the
-# stack's L2 writes are buffered, and a cached read never reaches the device.
+# the host with sudo and then drops the L2 files from the page cache: L2 I/O is
+# O_DIRECT by default, but a stack started with buffered L2 I/O leaves cached
+# pages, and a cached read never reaches the device.
 #
 # Before the first run, with the stack down:
 #   benchmarks/agent-kv/dm_delay_setup.sh up <L2 mount point>
